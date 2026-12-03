@@ -6,6 +6,9 @@ import UserApi from "@/features/lms/services/UserApi.js";
 import {
   saveSession,
   saveEmployeeSession,
+  getUser,
+  getSupervisorDepartment,
+  updateStoredUser,
   isAuthenticated,
   isEmployee,
   isSupervisor,
@@ -66,6 +69,32 @@ export default function Login() {
         saveSession(res.data);
 
         if (isSupervisor()) {
+          const currentSup = getUser();
+          const deptInfo = getSupervisorDepartment(currentSup);
+          if (deptInfo.departmentId === null || !deptInfo.departmentName) {
+            try {
+              const resolved = await UserApi.resolveSupervisorDepartment(currentSup);
+              if (resolved.hasDepartment) {
+                updateStoredUser({
+                  ...(resolved.matchedUser?.id != null && currentSup?.id == null
+                    ? { id: resolved.matchedUser.id }
+                    : {}),
+                  departmentId: resolved.departmentId,
+                  department_id: resolved.departmentId,
+                  departmentName: resolved.departmentName,
+                  department_name: resolved.departmentName,
+                  department:
+                    resolved.departmentName ||
+                    (resolved.departmentId !== null ? String(resolved.departmentId) : ""),
+                });
+              }
+            } catch (deptErr) {
+              console.warn(
+                "[Login] Could not pre-hydrate supervisor department during login:",
+                deptErr?.message
+              );
+            }
+          }
           navigate("/supervisor", { replace: true });
         } else if (isEmployee()) {
           navigate("/employee", { replace: true });

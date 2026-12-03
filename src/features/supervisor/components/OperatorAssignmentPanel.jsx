@@ -10,16 +10,23 @@ import {
   ArrowLeft,
   UserCheck,
   Trash2,
+  Building2,
 } from "lucide-react";
 import UserApi from "@/features/lms/services/UserApi.js";
 import QuestionPaperApi, {
   getApiErrorMessage,
 } from "@/features/lms/services/QuestionPaperApi.js";
-import { getUser } from "@/features/auth/utils/authStorage.js";
+import {
+  getUser,
+  isSupervisor,
+  getSupervisorDepartment,
+  updateStoredUser,
+} from "@/features/auth/utils/authStorage.js";
 
 const formatJoiningDate = (dateVal) => {
   if (!dateVal) return "—";
   const str = String(dateVal).trim();
+  if (!str) return "—";
   const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
     return parsed.toLocaleDateString("en-IN", {
@@ -34,21 +41,27 @@ const formatJoiningDate = (dateVal) => {
 export default function OperatorAssignmentPanel({
   selectedPaper,
   savedPapers = [],
+  loadingPapers = false,
   onSelectPaper,
   supervisorName = "Supervisor",
   onAssignmentComplete,
   onBack,
 }) {
-  const currentUser = getUser();
+  const initialUser = getUser();
+  const supervisorRole = isSupervisor(initialUser);
   const activePaper = selectedPaper || savedPapers[0] || null;
 
+  const [departmentScope, setDepartmentScope] = useState(() =>
+    getSupervisorDepartment(initialUser)
+  );
   const [operators, setOperators] = useState([]);
   const [loadingOperators, setLoadingOperators] = useState(true);
   const [loadingAssignments, setLoadingAssignments] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [unassigningId, setUnassigningId] = useState(null);
 
-  const [error, setError] = useState(null);
+  const [operatorError, setOperatorError] = useState(null);
+  const [assignmentError, setAssignmentError] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState(() => new Set());
 
@@ -56,54 +69,142 @@ export default function OperatorAssignmentPanel({
   const [assignmentsByOperatorId, setAssignmentsByOperatorId] = useState({});
   const [lastSentSummary, setLastSentSummary] = useState(null);
 
-  // 1. Fetch live Operators from LMS Users API (designation === "Operator")
-  const fetchOperators = useCallback(async () => {
-    setLoadingOperators(true);
-    setError(null);
-    try {
-      const allUsers = await UserApi.getAllUsers();
-      const onlyOperators = allUsers
-        .filter((u) => {
-          const desig = String(u?.designation || "").trim().toLowerCase();
-          return desig === "operator";
-        })
-        .map((u) => ({
-          id: u.id,
-          empName: u.empName ?? u.name ?? u.username ?? "",
-          payCode: u.payCode ?? u.paycode ?? "",
-          department: u.departmentName ?? u.department ?? "",
-          subDepartment: u.subDepartmentName ?? u.subDepartment ?? "",
-          line: u.lineName ?? u.line ?? "",
-          machine: u.machineName ?? u.machine ?? "",
-          joiningDate: u.dateOfJoining ?? u.joiningDate ?? "",
-          designation: u.designation ?? "Operator",
-          email: u.email ?? "",
-        }));
+  const departmentDisplayLabel = useMemo(() => {
+    if (departmentScope.departmentName) {
+      return departmentScope.departmentName;
+    }
+    if (departmentScope.departmentId !== null && departmentScope.departmentId !== "") {
+      return `Department #${departmentScope.departmentId}`;
+    }
+    return "";
+  }, [departmentScope]);
 
-      setOperators(onlyOperators);
+  // 1. Fetch live Operators from LMS Users API (strictly scoped to supervisor's department when logged in as supervisor)
+  const fetchOperators = useCallback(async (signal, isInitialEffect = false) => {
+    if (!isInitialEffect) {
+      setLoadingOperators(true);
+    }
+    setOperatorError(null);
+
+    try {
+      const latestUser = getUser();
+      const isSup = isSupervisor(latestUser);
+
+      if (isSup) {
+        let scope = getSupervisorDepartment(latestUser);
+
+        // Hydrate missing departmentId or departmentName from backend user/department endpoints if needed
+        if (scope.departmentId === null || !scope.departmentName) {
+          const resolved = await UserApi.resolveSupervisorDepartment(
+            latestUser,
+            signal ? { signal } : {}
+          );
+          if (resolved.hasDepartment) {
+            scope = {
+              departmentId: resolved.departmentId,
+              departmentName: resolved.departmentName,
+              hasDepartment: true,
+            };
+            updateStoredUser({
+              ...(resolved.matchedUser?.id != null && latestUser?.id == null
+                ? { id: resolved.matchedUser.id }
+                : {}),
+              departmentId: resolved.departmentId,
+              department_id: resolved.departmentId,
+              departmentName: resolved.departmentName,
+              department_name: resolved.departmentName,
+              department:
+                resolved.departmentName ||
+                (resolved.departmentId !== null ? String(resolved.departmentId) : ""),
+            });
+          }
+        }
+
+        setDepartmentScope(scope);
+
+        if (!scope.hasDepartment) {
+          console.error(
+            "[OperatorAssignmentPanel] Supervisor department identifier is missing in session and backend user profile.",
+            {
+              userId: latestUser?.id ?? null,
+              username: latestUser?.username ?? null,
+              role: latestUser?.role ?? null,
+            }
+          );
+          setOperators([]);
+          setOperatorError(
+            "Your supervisor account does not have an assigned department identifier. Please contact an administrator or sign in again."
+          );
+          return;
+        }
+
+        const { operators: deptOperators } = await UserApi.getDepartmentOperators({
+          departmentId: scope.departmentId,
+          departmentName: scope.departmentName,
+          scopeByDepartment: true,
+          excludeUserId: latestUser?.id ?? null,
+          fallbackUsers: latestUser?.departmentOperators ?? null,
+          signal,
+        });
+
+        setOperators(deptOperators);
+      } else {
+        // Admin or non-supervisor roles retain full cross-department operator visibility
+        const { operators: allOperators } = await UserApi.getDepartmentOperators({
+          scopeByDepartment: false,
+          excludeUserId: null,
+          signal,
+        });
+        setOperators(allOperators);
+      }
     } catch (err) {
-      setError(
+      if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") {
+        return;
+      }
+      console.error(
+        "[OperatorAssignmentPanel] Failed to fetch department operators:",
+        {
+          message: err?.message,
+          status: err?.response?.status,
+          detail: err?.response?.data,
+        }
+      );
+      setOperatorError(
         getApiErrorMessage(err, "Failed to load operators list from LMS Users API.")
       );
     } finally {
-      setLoadingOperators(false);
+      if (!signal?.aborted) {
+        setLoadingOperators(false);
+      }
     }
   }, []);
 
   // 2. Fetch active assignments for the selected paper from GET /api/v1/lms/question-papers/assignments
-  const fetchAssignments = useCallback(async (paperId) => {
+  const fetchAssignments = useCallback(async (paperId, signal) => {
     if (paperId == null) {
       setAssignmentsByOperatorId({});
+      setAssignmentError(null);
       return;
     }
     setLoadingAssignments(true);
+    setAssignmentError(null);
     try {
-      const res = await QuestionPaperApi.getAssignments({
-        question_paper_id: Number(paperId),
-        is_active: true,
-        limit: 1000,
-      });
-      const list = Array.isArray(res?.data) ? res.data : [];
+      const res = await QuestionPaperApi.getAssignments(
+        {
+          question_paper_id: Number(paperId),
+          is_active: true,
+          limit: 1000,
+        },
+        signal ? { signal } : {}
+      );
+      const payload = res?.data;
+      const list = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.data)
+          ? payload.data
+          : Array.isArray(payload?.items)
+            ? payload.items
+            : [];
       const map = {};
       list.forEach((a) => {
         if (a?.operator_id != null && a?.is_active !== false) {
@@ -112,22 +213,47 @@ export default function OperatorAssignmentPanel({
       });
       setAssignmentsByOperatorId(map);
     } catch (err) {
-      setError(
+      if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") {
+        return;
+      }
+      console.error(
+        "[OperatorAssignmentPanel] Failed to load question paper assignments:",
+        {
+          paperId,
+          message: err?.message,
+          status: err?.response?.status,
+        }
+      );
+      setAssignmentError(
         getApiErrorMessage(err, "Failed to load existing paper assignments.")
       );
     } finally {
-      setLoadingAssignments(false);
+      if (!signal?.aborted) {
+        setLoadingAssignments(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchOperators();
+    const controller = new AbortController();
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        fetchOperators(controller.signal, true);
+      }
+    });
+    return () => controller.abort();
   }, [fetchOperators]);
 
   useEffect(() => {
-    setSelectedIds(new Set());
-    setLastSentSummary(null);
-    fetchAssignments(activePaper?.id);
+    const controller = new AbortController();
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        setSelectedIds(new Set());
+        setLastSentSummary(null);
+        fetchAssignments(activePaper?.id, controller.signal);
+      }
+    });
+    return () => controller.abort();
   }, [activePaper?.id, fetchAssignments]);
 
   const filteredOperators = useMemo(() => {
@@ -189,23 +315,24 @@ export default function OperatorAssignmentPanel({
       .filter((id) => !Number.isNaN(id));
 
     if (operatorIds.length === 0) {
-      setError("Selected operators do not have valid numeric user IDs.");
+      setAssignmentError("Selected operators do not have valid numeric user IDs.");
       return;
     }
 
     setAssigning(true);
-    setError(null);
+    setAssignmentError(null);
     try {
+      const latestUser = getUser();
       const supervisorId =
-        currentUser?.id != null && !Number.isNaN(Number(currentUser.id))
-          ? Number(currentUser.id)
+        latestUser?.id != null && !Number.isNaN(Number(latestUser.id))
+          ? Number(latestUser.id)
           : null;
 
       await QuestionPaperApi.assignQuestionPapers({
         question_paper_id: Number(activePaper.id),
         operator_ids: operatorIds,
         assigned_by: supervisorId,
-        assigned_by_name: supervisorName,
+        assigned_by_name: String(supervisorName || "Supervisor"),
       });
 
       await fetchAssignments(activePaper.id);
@@ -232,7 +359,8 @@ export default function OperatorAssignmentPanel({
         });
       }
     } catch (err) {
-      setError(
+      console.error("[OperatorAssignmentPanel] Failed to assign paper:", err);
+      setAssignmentError(
         getApiErrorMessage(err, "Failed to assign question paper to operators.")
       );
     } finally {
@@ -251,7 +379,7 @@ export default function OperatorAssignmentPanel({
     if (!confirmed) return;
 
     setUnassigningId(assignment.id);
-    setError(null);
+    setAssignmentError(null);
     try {
       await QuestionPaperApi.unassignQuestionPaper(assignment.id);
       setAssignmentsByOperatorId((prev) => {
@@ -265,7 +393,8 @@ export default function OperatorAssignmentPanel({
         onAssignmentComplete({ summaryText: msg });
       }
     } catch (err) {
-      setError(
+      console.error("[OperatorAssignmentPanel] Failed to unassign paper:", err);
+      setAssignmentError(
         getApiErrorMessage(err, "Failed to unassign question paper.")
       );
     } finally {
@@ -282,8 +411,21 @@ export default function OperatorAssignmentPanel({
     executeAssign(operators);
   };
 
-  const assignedCount = Object.keys(assignmentsByOperatorId).length;
+  const handleRefreshAll = () => {
+    fetchOperators();
+    fetchAssignments(activePaper?.id);
+  };
+
+  const assignedCount = useMemo(() => {
+    if (operators.length === 0) {
+      return Object.keys(assignmentsByOperatorId).length;
+    }
+    return operators.filter((op) => Boolean(assignmentsByOperatorId[String(op.id)]))
+      .length;
+  }, [operators, assignmentsByOperatorId]);
+
   const isLoading = loadingOperators || loadingAssignments;
+  const combinedError = operatorError || assignmentError;
 
   return (
     <div className="space-y-4">
@@ -301,21 +443,28 @@ export default function OperatorAssignmentPanel({
             </button>
           )}
           <div>
-            <h2 className="text-base sm:text-lg font-bold tracking-tight">
-              Assign Question Paper to Operators
-            </h2>
-            <p className="text-xs text-sky-100/80">
-              Assign or unassign test papers for live Operators via backend API
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-base sm:text-lg font-bold tracking-tight">
+                Assign Question Paper to Operators
+              </h2>
+              {supervisorRole && departmentDisplayLabel && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-semibold text-sky-100">
+                  <Building2 className="w-3 h-3 shrink-0" />
+                  <span>{departmentDisplayLabel}</span>
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-sky-100/80 mt-0.5">
+              {supervisorRole && departmentDisplayLabel
+                ? `Showing operators assigned to ${departmentDisplayLabel}`
+                : "Assign or unassign test papers for live Operators via backend API"}
             </p>
           </div>
         </div>
 
         <button
           type="button"
-          onClick={() => {
-            fetchOperators();
-            fetchAssignments(activePaper?.id);
-          }}
+          onClick={handleRefreshAll}
           disabled={isLoading}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition disabled:opacity-50 cursor-pointer"
         >
@@ -334,13 +483,18 @@ export default function OperatorAssignmentPanel({
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Selected Test Paper to Assign
             </p>
-            {activePaper ? (
+            {loadingPapers && !activePaper ? (
+              <div className="inline-flex items-center gap-2 text-xs text-slate-500 font-medium mt-1">
+                <span className="h-3.5 w-3.5 rounded-full border-2 border-sky-500 border-t-transparent animate-spin" />
+                <span>Loading saved test papers...</span>
+              </div>
+            ) : activePaper ? (
               <div className="flex items-center gap-2 flex-wrap mt-0.5">
                 <h3 className="text-sm font-bold text-slate-900 truncate">
-                  {activePaper.title}
+                  {String(activePaper.title || "Untitled Test Paper")}
                 </h3>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                  {activePaper.marks || `${activePaper.totalMarks ?? 0} Marks`}
+                  {String(activePaper.marks || `${activePaper.totalMarks ?? 0} Marks`)}
                 </span>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                   {assignedCount} Assigned
@@ -371,7 +525,7 @@ export default function OperatorAssignmentPanel({
             >
               {savedPapers.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.title} ({p.marks || `${p.totalMarks ?? 0} Marks`})
+                  {String(p.title || "Untitled")} ({String(p.marks || `${p.totalMarks ?? 0} Marks`)})
                 </option>
               ))}
             </select>
@@ -388,19 +542,16 @@ export default function OperatorAssignmentPanel({
       )}
 
       {/* Error Banner */}
-      {error && (
+      {combinedError && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
+            <span>{combinedError}</span>
           </div>
           <button
             type="button"
-            onClick={() => {
-              fetchOperators();
-              fetchAssignments(activePaper?.id);
-            }}
-            className="px-3 py-1 rounded-md bg-rose-600 text-white hover:bg-rose-700 text-[11px] font-semibold cursor-pointer"
+            onClick={handleRefreshAll}
+            className="px-3 py-1 rounded-md bg-rose-600 text-white hover:bg-rose-700 text-[11px] font-semibold cursor-pointer shrink-0"
           >
             Retry
           </button>
@@ -415,10 +566,12 @@ export default function OperatorAssignmentPanel({
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-[#0284c7]" />
               <h3 className="text-sm font-bold text-slate-900">
-                Operators List
+                {supervisorRole && departmentDisplayLabel
+                  ? `${departmentDisplayLabel} Operators`
+                  : "Operators List"}
               </h3>
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-[#0284c7] border border-sky-200">
-                {operators.length} Operators
+                {operators.length} {operators.length === 1 ? "Operator" : "Operators"}
               </span>
             </div>
 
@@ -428,7 +581,7 @@ export default function OperatorAssignmentPanel({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search name, paycode, dept..."
+                placeholder="Search name, paycode, line..."
                 className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:border-[#0284c7] transition"
               />
             </div>
@@ -511,32 +664,114 @@ export default function OperatorAssignmentPanel({
                   >
                     <div className="inline-flex items-center gap-2.5">
                       <span className="h-4 w-4 rounded-full border-2 border-sky-500 border-t-transparent animate-spin" />
-                      <span>Loading operators from LMS Users API...</span>
+                      <span>
+                        {supervisorRole && departmentDisplayLabel
+                          ? `Loading operators for ${departmentDisplayLabel}...`
+                          : "Loading operators from LMS Users API..."}
+                      </span>
                     </div>
                   </td>
                 </tr>
               )}
 
-              {!loadingOperators && filteredOperators.length === 0 && (
+              {!loadingOperators && operatorError && operators.length === 0 && (
                 <tr>
-                  <td
-                    colSpan={6}
-                    className="px-4 py-12 text-center text-xs text-slate-400"
-                  >
-                    No operators found matching your criteria.
+                  <td colSpan={6} className="px-4 py-12 text-center">
+                    <div className="max-w-md mx-auto flex flex-col items-center gap-2.5">
+                      <div className="h-10 w-10 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
+                        <AlertCircle className="w-5 h-5" />
+                      </div>
+                      <p className="text-xs font-bold text-slate-800">
+                        Unable to load department operators
+                      </p>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        {operatorError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleRefreshAll}
+                        className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] text-xs font-semibold text-white transition cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Try Again</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+
+              {!loadingOperators && !operatorError && operators.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-12 text-center">
+                    <div className="max-w-md mx-auto flex flex-col items-center gap-2">
+                      <div className="h-10 w-10 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
+                        <Users className="w-5 h-5" />
+                      </div>
+                      <p className="text-xs font-bold text-slate-700">
+                        {supervisorRole && departmentDisplayLabel
+                          ? `No operators found in ${departmentDisplayLabel}`
+                          : "No operators available"}
+                      </p>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        {supervisorRole
+                          ? "There are currently no active operators registered in your department yet. Once operators are added to your department, they will appear here automatically."
+                          : "No active operators were returned from the LMS Users API."}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleRefreshAll}
+                        className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Refresh List</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               )}
 
               {!loadingOperators &&
+                operators.length > 0 &&
+                filteredOperators.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-4 py-12 text-center text-xs text-slate-500"
+                    >
+                      <div className="flex flex-col items-center gap-2">
+                        <p>
+                          No operators match{" "}
+                          <span className="font-semibold text-slate-700">
+                            &ldquo;{searchQuery.trim()}&rdquo;
+                          </span>
+                          .
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery("")}
+                          className="text-xs font-semibold text-[#0284c7] hover:underline cursor-pointer"
+                        >
+                          Clear search filter
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+
+              {!loadingOperators &&
                 filteredOperators.map((op, idx) => {
-                  const idKey = String(op.id);
+                  const idKey = String(op.id ?? idx);
                   const isChecked = selectedIds.has(idKey);
                   const assignment = assignmentsByOperatorId[idKey];
                   const isUnassigning = unassigningId === assignment?.id;
-                  const deptLine = [op.department, op.line]
+                  const deptText = op.department || departmentDisplayLabel || "";
+                  const deptLine = [deptText, op.line]
                     .filter(Boolean)
                     .join(" / ");
+                  const assignmentStatusText =
+                    assignment && typeof assignment.status === "string"
+                      ? assignment.status
+                      : "Assigned";
 
                   return (
                     <tr
@@ -590,7 +825,7 @@ export default function OperatorAssignmentPanel({
                           <div className="inline-flex items-center justify-center gap-2">
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                               <CheckCircle2 className="w-3 h-3" />
-                              <span>{assignment.status || "Assigned"}</span>
+                              <span>{assignmentStatusText}</span>
                             </span>
                             <button
                               type="button"

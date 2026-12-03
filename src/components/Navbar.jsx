@@ -107,9 +107,36 @@ export default function Navbar({ onToggleSidebar, isSidebarOpen, title, children
     return 'Dashboard'
   }
 
+  const toSafeText = (val) => {
+    if (val === null || val === undefined) return ''
+    if (typeof val === 'string') return val.trim()
+    if (typeof val === 'number') return String(val)
+    if (typeof val === 'object') {
+      return String(val.name || val.roleName || val.departmentName || val.label || '').trim()
+    }
+    return ''
+  }
+
   const displayName =
-    user?.username || user?.payCode || user?.name || user?.empName || 'ADMIN-001'
-  const displayRole = user?.role || 'Administrator'
+    toSafeText(user?.username) ||
+    toSafeText(user?.payCode) ||
+    toSafeText(user?.name) ||
+    toSafeText(user?.empName) ||
+    'ADMIN-001'
+  const rawRoleText =
+    toSafeText(user?.role) ||
+    toSafeText(user?.roleName) ||
+    toSafeText(user?.designation) ||
+    'Administrator'
+  const deptText =
+    toSafeText(user?.departmentName) ||
+    (typeof user?.department === 'string' && !/^\d+$/.test(user.department.trim())
+      ? user.department.trim()
+      : toSafeText(user?.department))
+  const displayRole =
+    rawRoleText.toUpperCase() === 'SUPERVISOR' && deptText
+      ? `${rawRoleText} • ${deptText}`
+      : rawRoleText
 
   return (
     <header

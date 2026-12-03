@@ -25,8 +25,9 @@ export default function SupervisorPage({ mode = "create" }) {
   const { id } = useParams();
   const location = useLocation();
   const user = getUser();
-  const supervisorName =
-    user?.empName || user?.name || user?.username || "Supervisor";
+  const supervisorName = String(
+    user?.empName || user?.name || user?.username || "Supervisor"
+  );
 
   const [savedPapers, setSavedPapers] = useState([]);
   const [loadingPapers, setLoadingPapers] = useState(
@@ -68,7 +69,14 @@ export default function SupervisorPage({ mode = "create" }) {
         {},
         signal ? { signal } : {}
       );
-      const rawList = Array.isArray(res?.data) ? res.data : [];
+      const payload = res?.data;
+      const rawList = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.data)
+          ? payload.data
+          : Array.isArray(payload?.items)
+            ? payload.items
+            : [];
       const mapped = rawList.map(mapApiResponseToPaper).filter(Boolean);
       setSavedPapers(mapped);
     } catch (err) {
@@ -79,7 +87,9 @@ export default function SupervisorPage({ mode = "create" }) {
         getApiErrorMessage(err, "Failed to load question papers from server.")
       );
     } finally {
-      setLoadingPapers(false);
+      if (!signal?.aborted) {
+        setLoadingPapers(false);
+      }
     }
   }, []);
 
@@ -113,11 +123,14 @@ export default function SupervisorPage({ mode = "create" }) {
   useEffect(() => {
     const controller = new AbortController();
 
-    if (mode === "list" || mode === "assign") {
-      fetchPapers(controller.signal);
-    } else if ((mode === "edit" || mode === "preview") && id) {
-      fetchPaperById(id, controller.signal);
-    }
+    Promise.resolve().then(() => {
+      if (controller.signal.aborted) return;
+      if (mode === "list" || mode === "assign") {
+        fetchPapers(controller.signal);
+      } else if ((mode === "edit" || mode === "preview") && id) {
+        fetchPaperById(id, controller.signal);
+      }
+    });
 
     return () => controller.abort();
   }, [mode, id, fetchPapers, fetchPaperById]);
@@ -272,6 +285,7 @@ export default function SupervisorPage({ mode = "create" }) {
         <OperatorAssignmentPanel
           selectedPaper={activePaper || savedPapers[0] || null}
           savedPapers={savedPapers}
+          loadingPapers={loadingPapers}
           onSelectPaper={(paper) => setActivePaper(paper)}
           supervisorName={supervisorName}
           onAssignmentComplete={({ summaryText }) => {
