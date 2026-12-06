@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect } from "react";
+import { Loader2, FileSpreadsheet, X } from "lucide-react";
 import KeyboardArrowDownOutlinedIcon from "@mui/icons-material/KeyboardArrowDownOutlined";
 import KeyboardArrowUpOutlinedIcon from "@mui/icons-material/KeyboardArrowUpOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
@@ -7,6 +8,14 @@ import DepartmentApi from "../services/DepartmentApi";
 import SubDepartmentApi from "../services/SubDepartmentApi";
 import LinesApi from "../services/LinesApi";
 import MachinesApi from "../services/MachinesApi";
+import { useToast } from "@/hooks/useToast.js";
+import { parseExcelFile } from "@/utils/excelUtils";
+import {
+  hasHierarchySelection,
+  filterSubDepartmentsForDepartment,
+  filterLinesForSubDepartment,
+  filterMachinesForLine,
+} from "@/utils/hierarchyCascade";
 
 const extractArray = (res) => {
   const d = res?.data ?? res;
@@ -43,7 +52,7 @@ const inputClass =
   "w-full h-10 rounded-lg border border-slate-200 px-3.5 text-sm outline-none bg-white text-slate-900 placeholder:text-slate-400 focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 transition";
 
 const selectClass =
-  "w-full h-10 appearance-none rounded-lg border border-slate-200 px-3.5 pr-9 text-sm outline-none bg-white text-slate-900 focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 transition";
+  "w-full h-10 appearance-none rounded-lg border border-slate-200 px-3.5 pr-9 text-sm outline-none bg-white text-slate-900 focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 transition disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70";
 
 const textareaClass =
   "w-full resize-none rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm outline-none bg-white text-slate-900 placeholder:text-slate-400 focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 transition";
@@ -85,6 +94,9 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
   const [loadingSubDepts, setLoadingSubDepts] = useState(false);
   const [loadingLines, setLoadingLines] = useState(false);
   const [loadingMachines, setLoadingMachines] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadedFileName, setUploadedFileName] = useState(null);
+  const { showSuccess, showError } = useToast();
 
   useEffect(() => {
     if (onChange) {
@@ -140,25 +152,44 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
     };
   }, []);
 
-  // Fetch sub-departments dynamically (cascading by selected department)
+  // Fetch sub-departments strictly when a department is selected
   useEffect(() => {
     let active = true;
+
+    if (!hasHierarchySelection(formData.departmentId)) {
+      Promise.resolve().then(() => {
+        if (active) {
+          setSubDepartmentsList([]);
+          setLoadingSubDepts(false);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     const fetchSubDepartments = async () => {
       setLoadingSubDepts(true);
       try {
-        const res = formData.departmentId
-          ? await SubDepartmentApi.getSubDepartmentsByDepartment(
-              formData.departmentId,
-            )
-          : await SubDepartmentApi.getSubDepartments();
+        const res = await SubDepartmentApi.getSubDepartmentsByDepartment(
+          formData.departmentId,
+        );
         if (!active) return;
-        const list = extractArray(res)
+        const rawList = extractArray(res)
           .map((s) => ({
             id: getItemId(s),
             name: getSubDepartmentName(s),
             departmentId: String(s?.departmentId ?? s?.department_id ?? ""),
+            raw: s,
           }))
           .filter((s) => s.id && s.name);
+
+        const list = filterSubDepartmentsForDepartment(
+          rawList,
+          formData.departmentId,
+          departmentsList,
+          { fromScopedEndpoint: true },
+        );
         setSubDepartmentsList(list);
 
         if (!formData.subDepartmentId && formData.sections) {
@@ -190,34 +221,51 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
     return () => {
       active = false;
     };
-  }, [formData.departmentId]);
+  }, [formData.departmentId, departmentsList]);
 
-  // Fetch lines dynamically (cascading by selected sub-department or department)
+  // Fetch lines strictly when a sub-department is selected
   useEffect(() => {
     let active = true;
+
+    if (
+      !hasHierarchySelection(formData.departmentId) ||
+      !hasHierarchySelection(formData.subDepartmentId)
+    ) {
+      Promise.resolve().then(() => {
+        if (active) {
+          setLinesList([]);
+          setLoadingLines(false);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     const fetchLines = async () => {
       setLoadingLines(true);
       try {
-        let res;
-        if (formData.subDepartmentId) {
-          res = await LinesApi.getLinesBySubDepartment(
-            formData.subDepartmentId,
-          );
-        } else {
-          const params = {};
-          if (formData.departmentId) params.departmentId = formData.departmentId;
-          res = await LinesApi.getLines(params);
-        }
+        const res = await LinesApi.getLinesBySubDepartment(
+          formData.subDepartmentId,
+        );
         if (!active) return;
-        const list = extractArray(res)
+        const rawList = extractArray(res)
           .map((l) => ({
             id: getItemId(l),
             name: getLineName(l),
             subDepartmentId: String(
               l?.subDepartmentId ?? l?.sub_department_id ?? "",
             ),
+            raw: l,
           }))
           .filter((l) => l.id && l.name);
+
+        const list = filterLinesForSubDepartment(
+          rawList,
+          formData.subDepartmentId,
+          subDepartmentsList,
+          { fromScopedEndpoint: true },
+        );
         setLinesList(list);
 
         if (!formData.lineId && formData.lines) {
@@ -249,32 +297,48 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
     return () => {
       active = false;
     };
-  }, [formData.departmentId, formData.subDepartmentId]);
+  }, [formData.departmentId, formData.subDepartmentId, subDepartmentsList]);
 
-  // Fetch machines dynamically (cascading by selected line, sub-department, or department)
+  // Fetch machines strictly when a line is selected
   useEffect(() => {
     let active = true;
+
+    if (
+      !hasHierarchySelection(formData.departmentId) ||
+      !hasHierarchySelection(formData.subDepartmentId) ||
+      !hasHierarchySelection(formData.lineId)
+    ) {
+      Promise.resolve().then(() => {
+        if (active) {
+          setMachinesList([]);
+          setLoadingMachines(false);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     const fetchMachines = async () => {
       setLoadingMachines(true);
       try {
-        let res;
-        if (formData.lineId) {
-          res = await MachinesApi.getMachinesByLine(formData.lineId);
-        } else {
-          const params = {};
-          if (formData.departmentId) params.departmentId = formData.departmentId;
-          if (formData.subDepartmentId)
-            params.subDepartmentId = formData.subDepartmentId;
-          res = await MachinesApi.getMachines(params);
-        }
+        const res = await MachinesApi.getMachinesByLine(formData.lineId);
         if (!active) return;
-        const list = extractArray(res)
+        const rawList = extractArray(res)
           .map((m) => ({
             id: getItemId(m),
             name: getMachineName(m),
             lineId: String(m?.lineId ?? m?.line_id ?? ""),
+            raw: m,
           }))
           .filter((m) => m.id && m.name);
+
+        const list = filterMachinesForLine(
+          rawList,
+          formData.lineId,
+          linesList,
+          { fromScopedEndpoint: true },
+        );
         setMachinesList(list);
 
         if (!formData.machineId && formData.machines) {
@@ -306,7 +370,7 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
     return () => {
       active = false;
     };
-  }, [formData.departmentId, formData.subDepartmentId, formData.lineId]);
+  }, [formData.departmentId, formData.subDepartmentId, formData.lineId, linesList]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -378,15 +442,36 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
   );
 
   const handleUploadClick = () => {
-    if (isComplete) fileInputRef.current?.click();
+    if (isComplete && !uploading) fileInputRef.current?.click();
   };
 
-  const handleFileChange = (e) => {
+  const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
-    if (file) {
-      console.log("Uploading paper config file:", file.name);
+    if (!file || uploading) return;
+
+    setUploading(true);
+    try {
+      const { rows } = await parseExcelFile(file, {
+        allowedExtensions: [".xlsx", ".xls", ".csv"],
+      });
+      setUploadedFileName(file.name);
+      showSuccess(
+        `Excel uploaded successfully! Parsed ${rows.length} row${rows.length === 1 ? "" : "s"} from "${file.name}".`
+      );
+    } catch (err) {
+      console.error("BasicInformation Excel upload error:", err);
+      showError(err?.message || "Failed to process the uploaded Excel file.");
+    } finally {
+      setUploading(false);
+      e.target.value = "";
     }
-    e.target.value = "";
+  };
+
+  const handleClearUploadedFile = () => {
+    setUploadedFileName(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
   };
 
   return (
@@ -527,17 +612,20 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
               <div className="relative">
                 <select
                   name="sections"
-                  value={formData.sections}
+                  value={hasHierarchySelection(formData.departments) ? formData.sections : ""}
                   onChange={handleChange}
-                  disabled={loadingSubDepts}
+                  disabled={!hasHierarchySelection(formData.departments)}
                   className={selectClass}
                 >
                   <option value="">
-                    {loadingSubDepts
-                      ? "Loading sub-departments..."
-                      : "Select Sub-Department"}
+                    {!hasHierarchySelection(formData.departments)
+                      ? "Select Department first"
+                      : loadingSubDepts
+                        ? "Loading sub-departments..."
+                        : "Select Sub-Department"}
                   </option>
-                  {formData.sections &&
+                  {hasHierarchySelection(formData.departments) &&
+                    formData.sections &&
                     !subDepartmentsList.some((s) => s.name === formData.sections) && (
                       <option value={formData.sections}>
                         {formData.sections}
@@ -561,15 +649,29 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
               <div className="relative">
                 <select
                   name="lines"
-                  value={formData.lines}
+                  value={
+                    hasHierarchySelection(formData.departments) &&
+                    hasHierarchySelection(formData.sections)
+                      ? formData.lines
+                      : ""
+                  }
                   onChange={handleChange}
-                  disabled={loadingLines}
+                  disabled={
+                    !hasHierarchySelection(formData.departments) ||
+                    !hasHierarchySelection(formData.sections)
+                  }
                   className={selectClass}
                 >
                   <option value="">
-                    {loadingLines ? "Loading lines..." : "Select Line"}
+                    {!hasHierarchySelection(formData.departments) ||
+                    !hasHierarchySelection(formData.sections)
+                      ? "Select Sub-Department first"
+                      : loadingLines
+                        ? "Loading lines..."
+                        : "Select Line"}
                   </option>
-                  {formData.lines &&
+                  {hasHierarchySelection(formData.sections) &&
+                    formData.lines &&
                     !linesList.some((l) => l.name === formData.lines) && (
                       <option value={formData.lines}>{formData.lines}</option>
                     )}
@@ -591,15 +693,32 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
               <div className="relative">
                 <select
                   name="machines"
-                  value={formData.machines}
+                  value={
+                    hasHierarchySelection(formData.departments) &&
+                    hasHierarchySelection(formData.sections) &&
+                    hasHierarchySelection(formData.lines)
+                      ? formData.machines
+                      : ""
+                  }
                   onChange={handleChange}
-                  disabled={loadingMachines}
+                  disabled={
+                    !hasHierarchySelection(formData.departments) ||
+                    !hasHierarchySelection(formData.sections) ||
+                    !hasHierarchySelection(formData.lines)
+                  }
                   className={selectClass}
                 >
                   <option value="">
-                    {loadingMachines ? "Loading machines..." : "Select Machine"}
+                    {!hasHierarchySelection(formData.departments) ||
+                    !hasHierarchySelection(formData.sections) ||
+                    !hasHierarchySelection(formData.lines)
+                      ? "Select Line first"
+                      : loadingMachines
+                        ? "Loading machines..."
+                        : "Select Machine"}
                   </option>
-                  {formData.machines &&
+                  {hasHierarchySelection(formData.lines) &&
+                    formData.machines &&
                     !machinesList.some((m) => m.name === formData.machines) && (
                       <option value={formData.machines}>
                         {formData.machines}
@@ -665,15 +784,37 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
             </div>
           </div>
 
-          <div className="flex justify-end pt-1">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+            {uploadedFileName && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 pl-2.5 pr-1.5 py-1 rounded-md">
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate max-w-[160px] font-medium">
+                  {uploadedFileName}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleClearUploadedFile}
+                  aria-label="Remove uploaded Excel file"
+                  title="Remove uploaded file"
+                  className="inline-flex h-4 w-4 items-center justify-center rounded text-emerald-700/80 hover:bg-emerald-200/70 hover:text-emerald-950 transition-colors cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+
             <button
               type="button"
               onClick={handleUploadClick}
-              disabled={!isComplete}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all disabled:cursor-not-allowed disabled:opacity-40"
+              disabled={!isComplete || uploading}
+              className="flex items-center justify-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             >
-              <CloudUploadOutlinedIcon sx={{ fontSize: 16 }} />
-              Upload
+              {uploading ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <CloudUploadOutlinedIcon sx={{ fontSize: 16 }} />
+              )}
+              {uploading ? "Uploading..." : "Upload"}
             </button>
 
             <input

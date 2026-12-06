@@ -5,6 +5,7 @@ import {
   Factory,
   CheckSquare,
   Users,
+  UserPlus,
   ShieldCheck,
   Award,
 } from "lucide-react";
@@ -76,6 +77,17 @@ export const lmsMenus = [
     nestedPaths: [
       "/lms/users",
       "/lms/user",
+    ],
+  },
+  {
+    id: "Trainee Employee",
+    name: "Trainee Employee",
+    label: "Trainee Employee",
+    icon: UserPlus,
+    path: "/lms/trainee-employees",
+    nestedPaths: [
+      "/lms/trainee-employees",
+      "/lms/trainee-employee",
     ],
   },
   {

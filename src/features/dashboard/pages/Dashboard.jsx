@@ -1,5 +1,6 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { RefreshCw } from 'lucide-react'
 import Navbar from '../components/Navbar.jsx'
 import Sidebar from '../components/Sidebar.jsx'
 import Filters from '@/components/Filters.jsx'
@@ -11,50 +12,115 @@ import DojoManpowerChart from '../components/DojoManpowerChart.jsx'
 import SkillLevelDistributionChart from '../components/SkillLevelDistributionChart.jsx'
 import GenderDistributionChart from '../components/GenderDistributionChart.jsx'
 import OperatorsRequiredVsAvailable from '../components/OperatorsRequiredVsAvailable.jsx'
-import ActionsPlannedForManpower from '../components/ActionsPlannedForManpower.jsx'
+// import ActionsPlannedForManpower from '../components/ActionsPlannedForManpower.jsx'
 import { clearSession } from '@/features/auth/utils/authStorage.js'
 import { useSidebar } from '@/contexts/SidebarContext.jsx'
+import { useToast } from '@/hooks/useToast.js'
+import AttendanceApi from '../services/AttendanceApi'
+import {
+  ATTENDANCE_UPDATED_EVENT,
+  buildAttendanceQueryParams,
+  normalizeAnalyticsPayload,
+} from '../utils/attendanceUtils'
+
+const INITIAL_FILTERS = {
+  plant: '',
+  department: '',
+  departmentName: '',
+  subDepartment: '',
+  subDepartmentName: '',
+  line: '',
+  lineName: '',
+  machine: '',
+  machineName: '',
+  shift: '',
+  date: '',
+  fromDate: '',
+  toDate: '',
+  startDate: '',
+  endDate: '',
+}
 
 export default function Dashboard() {
   const { isCollapsed } = useSidebar()
+  const { showError } = useToast()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const navigate = useNavigate()
 
-  // Filters State
-  const initialFilters = {
-    plant: '',
-    department: '',
-    subDepartment: '',
-    line: '',
-    machine: '',
-    shift: '',
-    date: '',
-    startDate: '',
-    endDate: '',
-  }
-  const [filters, setFilters] = useState(initialFilters)
+  const [filters, setFilters] = useState(INITIAL_FILTERS)
+  const [analytics, setAnalytics] = useState(null)
+  const [loadingMetrics, setLoadingMetrics] = useState(true)
+  const [metricsError, setMetricsError] = useState('')
+  const fetchSeqRef = useRef(0)
 
   const handleFilterChange = (key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }))
   }
 
   const handleResetFilters = () => {
-    setFilters(initialFilters)
+    setFilters(INITIAL_FILTERS)
   }
 
-  // 1. Daily Manpower Data (01 May - 10 May)
-  const dailyManpowerData = [
-    { date: '01 May', actual: 45, present: 25, requirement: 70 },
-    { date: '02 May', actual: 60, present: 35, requirement: 95 },
-    { date: '03 May', actual: 32, present: 18, requirement: 50 },
-    { date: '04 May', actual: 58, present: 40, requirement: 98 },
-    { date: '05 May', actual: 48, present: 28, requirement: 76 },
-    { date: '06 May', actual: 25, present: 15, requirement: 40 },
-    { date: '07 May', actual: 62, present: 30, requirement: 92 },
-    { date: '08 May', actual: 40, present: 22, requirement: 62 },
-    { date: '09 May', actual: 55, present: 32, requirement: 87 },
-    { date: '10 May', actual: 28, present: 20, requirement: 48 },
-  ]
+  const fetchDashboardAttendanceMetrics = useCallback(
+    async ({ silentError = false } = {}) => {
+      const seq = ++fetchSeqRef.current
+      setLoadingMetrics(true)
+      setMetricsError('')
+
+      const params = buildAttendanceQueryParams(filters)
+
+      try {
+        const analyticsRes = await AttendanceApi.getAnalytics(params)
+        if (seq !== fetchSeqRef.current) return
+        setAnalytics(normalizeAnalyticsPayload(analyticsRes))
+      } catch (err) {
+        if (seq !== fetchSeqRef.current) return
+        setAnalytics(null)
+        const errMsg =
+          err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          err?.message ||
+          'Unable to fetch attendance analytics.'
+        setMetricsError(errMsg)
+        if (!silentError) {
+          showError(errMsg)
+        }
+      } finally {
+        if (seq === fetchSeqRef.current) {
+          setLoadingMetrics(false)
+        }
+      }
+    },
+    [filters, showError]
+  )
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchDashboardAttendanceMetrics({ silentError: true })
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [fetchDashboardAttendanceMetrics])
+
+  useEffect(() => {
+    const handleAttendanceRefresh = (event) => {
+      const detail = event?.detail || {}
+      if (detail.source === 'upload' && (detail.fromDate || detail.toDate)) {
+        setFilters((prev) => ({
+          ...prev,
+          date: '',
+          ...(detail.fromDate ? { fromDate: detail.fromDate, startDate: detail.fromDate } : {}),
+          ...(detail.toDate ? { toDate: detail.toDate, endDate: detail.toDate } : {}),
+        }))
+        return
+      }
+      fetchDashboardAttendanceMetrics({ silentError: true })
+    }
+
+    window.addEventListener(ATTENDANCE_UPDATED_EVENT, handleAttendanceRefresh)
+    return () => {
+      window.removeEventListener(ATTENDANCE_UPDATED_EVENT, handleAttendanceRefresh)
+    }
+  }, [fetchDashboardAttendanceMetrics])
 
   const handleLogout = () => {
     clearSession()
@@ -86,10 +152,21 @@ export default function Dashboard() {
           }`}
         >
           {/* DOJO 2.0 Monitoring Dashboard- CTQ Stations Banner */}
-          <div className="bg-[#0b295c] text-white rounded-lg px-4 py-2.5 sm:px-5 sm:py-3 shadow-xs mb-3.5">
+          <div className="bg-[#0b295c] text-white rounded-lg px-4 py-2.5 sm:px-5 sm:py-3 shadow-xs mb-3.5 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm sm:text-base md:text-xl font-bold font-serif tracking-tight text-white select-none">
               DOJO 2.0 Monitoring Dashboard- CTQ Stations
             </h2>
+            <button
+              type="button"
+              onClick={() => fetchDashboardAttendanceMetrics()}
+              disabled={loadingMetrics}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/20 text-white px-3 py-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingMetrics ? 'animate-spin' : ''}`}
+              />
+              <span>{loadingMetrics ? 'Syncing...' : 'Refresh Analytics'}</span>
+            </button>
           </div>
 
           {/* Responsive Filter Bar (Plant, Department, Sub-dept, Line, Machine, Shift, Date) */}
@@ -99,6 +176,24 @@ export default function Dashboard() {
             onResetFilters={handleResetFilters}
           />
 
+          {metricsError && (
+            <div
+              role="alert"
+              className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900"
+            >
+              <span>
+                Backend Attendance Analytics unavailable ({metricsError}).
+              </span>
+              <button
+                type="button"
+                onClick={() => fetchDashboardAttendanceMetrics()}
+                className="font-semibold underline hover:text-amber-950 cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {/* Main Content Grid: Graphs on Left, Operators & Actions on Right */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-8">
             {/* Left/Center Section: Graphs */}
@@ -107,17 +202,17 @@ export default function Dashboard() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <DailyManpowerChart
                   title="Daily Manpower"
-                  data={dailyManpowerData}
+                  data={analytics?.dailyManpower}
                 />
 
-                <AttritionRateChart />
+                <AttritionRateChart data={analytics?.attritionRate} />
               </div>
 
-              {/* Middle Row: Daily Salary Line Chart & Absentism Rate Trend */}
+              {/* Middle Row: Daily Salary Bar Chart & Absenteeism Rate Bar Chart */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <DailySalaryChart />
+                <DailySalaryChart data={analytics?.dailySalary} />
 
-                <AbsenteeismRateChart />
+                <AbsenteeismRateChart data={analytics?.absenteeismRate} />
               </div>
 
               {/* Row 3: Dojo Manpower Trend & Skill Level Distribution (Side by Side) */}
@@ -133,10 +228,10 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Right Side: Operators Required vs Available & Actions Planned for Manpower Shortage */}
-            <div className="lg:col-span-4 xl:col-span-3 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-4 self-start">
+            {/* Right Side: Operators Required vs Available (Actions Planned for Manpower Shortage commented out below) */}
+            <div className="lg:col-span-4 xl:col-span-3 grid grid-cols-1 gap-4 self-start">
               <OperatorsRequiredVsAvailable />
-              <ActionsPlannedForManpower />
+              {/* <ActionsPlannedForManpower /> */}
             </div>
           </div>
         </main>

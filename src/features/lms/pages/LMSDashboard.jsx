@@ -39,6 +39,8 @@ export default function LMSDashboard() {
     machine: '',
     shift: '',
     date: '',
+    fromDate: '',
+    toDate: '',
     startDate: '',
     endDate: '',
   }

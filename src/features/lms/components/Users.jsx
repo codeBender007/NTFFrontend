@@ -5,8 +5,10 @@ import {
   ChevronLeft,
   ChevronRight,
   CirclePlus,
+  Download,
   Eye,
   EyeOff,
+  Loader2,
   Pencil,
   Search,
   Trash2,
@@ -14,7 +16,6 @@ import {
   Users as UsersIcon,
   X,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import Filters from "../../../components/Filters";
 import {
   filterUsers,
@@ -29,7 +30,9 @@ import {
   applyRoleDesignationOverrides,
   saveRoleDesignationOverride,
   saveUserLocalOverride,
-  applyUserLocalOverrides,
+  buildUsersExportRows,
+  formatExportFilename,
+  validateUserHierarchySubmission,
 } from "../utils/userUtils";
 import { formatDate } from "../utils/operatorUtils";
 import DepartmentApi from "../services/DepartmentApi";
@@ -39,12 +42,27 @@ import MachinesApi from "../services/MachinesApi";
 import PlantApi from "../services/PlantApi";
 import UserApi from "../services/UserApi";
 import { isAuthenticated, clearSession } from "../../auth/utils/authStorage";
+import { useToast } from "@/hooks/useToast.js";
+import {
+  parseExcelFile,
+  exportRowsToExcel,
+  inferToastType,
+} from "@/utils/excelUtils";
+import {
+  hasHierarchySelection,
+  extractHierarchyArray,
+  findMatchingHierarchyOption,
+  mergeUniqueHierarchyOptions,
+  filterDepartmentsForPlant,
+  reconcileUserHierarchyState,
+} from "@/utils/hierarchyCascade";
+import { useCascadingHierarchy } from "@/hooks/useCascadingHierarchy";
 
 const ITEMS_PER_PAGE = 10;
 const MAX_USERS_PAGE = 5000;
 
 const inputClass =
-  "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none transition focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15";
+  "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none transition focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:opacity-50";
 
 const getApiErrorMessage = (error, fallback) => {
   const data = error?.response?.data;
@@ -139,13 +157,7 @@ const USER_TABLE_COLUMNS = [
 ];
 
 const normalizeList = (data, nameKeys = ["name"]) => {
-  const list = Array.isArray(data)
-    ? data
-    : Array.isArray(data?.data)
-      ? data.data
-      : Array.isArray(data?.items)
-        ? data.items
-        : [];
+  const list = extractHierarchyArray(data);
 
   return list
     .map((item) => {
@@ -243,33 +255,104 @@ const buildCreatePayload = (form, lookups = {}) => {
       matchedPlantLoc.raw?.plantLocation || matchedPlantLoc.name;
   }
 
-  const deptId =
-    form.departmentId ??
-    lookups.departments?.find((d) => d.name === form.department)?.id;
-  if (deptId != null && Number.isFinite(Number(deptId))) {
+  const hasPlantSelection =
+    hasHierarchySelection(payload.plantId) ||
+    hasHierarchySelection(form.plantLocation);
+
+  const deptMatch = hasPlantSelection
+    ? findMatchingHierarchyOption(
+        form.departmentId,
+        form.department,
+        lookups.departments,
+      )
+    : null;
+  const deptId = form.departmentId ?? deptMatch?.id;
+  if (
+    hasPlantSelection &&
+    hasHierarchySelection(form.department) &&
+    hasHierarchySelection(deptId) &&
+    Number.isFinite(Number(deptId))
+  ) {
     payload.departmentId = Number(deptId);
+  } else if (!hasPlantSelection) {
+    payload.departmentName = null;
   }
 
-  const subDeptId =
-    form.subDepartmentId ??
-    lookups.subDepartments?.find((sd) => sd.name === form.subDepartment)?.id;
-  if (subDeptId != null && Number.isFinite(Number(subDeptId))) {
+  const subDeptMatch =
+    hasPlantSelection && hasHierarchySelection(form.department)
+      ? findMatchingHierarchyOption(
+          form.subDepartmentId,
+          form.subDepartment,
+          lookups.subDepartments,
+        )
+      : null;
+  const subDeptId = form.subDepartmentId ?? subDeptMatch?.id;
+  if (
+    hasPlantSelection &&
+    hasHierarchySelection(form.department) &&
+    hasHierarchySelection(subDeptId) &&
+    Number.isFinite(Number(subDeptId))
+  ) {
     payload.subDepartmentId = Number(subDeptId);
+  } else if (!hasPlantSelection || !hasHierarchySelection(form.department)) {
+    payload.subDepartmentName = null;
   }
 
-  const lineId =
-
-    form.lineId ??
-    lookups.lines?.find((l) => l.name === form.line)?.id;
-  if (lineId != null && Number.isFinite(Number(lineId))) {
+  const lineMatch =
+    hasPlantSelection &&
+    hasHierarchySelection(form.department) &&
+    hasHierarchySelection(form.subDepartment)
+      ? findMatchingHierarchyOption(
+          form.lineId,
+          form.line,
+          lookups.lines,
+        )
+      : null;
+  const lineId = form.lineId ?? lineMatch?.id;
+  if (
+    hasPlantSelection &&
+    hasHierarchySelection(form.department) &&
+    hasHierarchySelection(form.subDepartment) &&
+    hasHierarchySelection(lineId) &&
+    Number.isFinite(Number(lineId))
+  ) {
     payload.lineId = Number(lineId);
+  } else if (
+    !hasPlantSelection ||
+    !hasHierarchySelection(form.department) ||
+    !hasHierarchySelection(form.subDepartment)
+  ) {
+    payload.lineName = null;
   }
 
-  const machineId =
-    form.machineId ??
-    lookups.machines?.find((m) => m.name === form.machine)?.id;
-  if (machineId != null && Number.isFinite(Number(machineId))) {
+  const machineMatch =
+    hasPlantSelection &&
+    hasHierarchySelection(form.department) &&
+    hasHierarchySelection(form.subDepartment) &&
+    hasHierarchySelection(form.line)
+      ? findMatchingHierarchyOption(
+          form.machineId,
+          form.machine,
+          lookups.machines,
+        )
+      : null;
+  const machineId = form.machineId ?? machineMatch?.id;
+  if (
+    hasPlantSelection &&
+    hasHierarchySelection(form.department) &&
+    hasHierarchySelection(form.subDepartment) &&
+    hasHierarchySelection(form.line) &&
+    hasHierarchySelection(machineId) &&
+    Number.isFinite(Number(machineId))
+  ) {
     payload.machineId = Number(machineId);
+  } else if (
+    !hasPlantSelection ||
+    !hasHierarchySelection(form.department) ||
+    !hasHierarchySelection(form.subDepartment) ||
+    !hasHierarchySelection(form.line)
+  ) {
+    payload.machineName = null;
   }
 
   const password = asNullable(form.password);
@@ -363,36 +446,92 @@ const buildUpdatePayload = (form, lookups = {}) => {
       matchedPlantLoc.raw?.plantLocation || matchedPlantLoc.name;
   }
 
-  const deptId =
-    form.departmentId ??
-    lookups.departments?.find((d) => d.name === form.department)?.id;
-  if (deptId != null && Number.isFinite(Number(deptId))) {
-    payload.departmentId = Number(deptId);
-    payload.department_id = Number(deptId);
+  const hasPlantSelection =
+    hasHierarchySelection(payload.plantId) ||
+    hasHierarchySelection(form.plantLocation);
+
+  if (!hasPlantSelection || !hasHierarchySelection(form.department)) {
+    payload.departmentName = null;
+    payload.department = null;
+    payload.departmentId = null;
+    payload.department_id = null;
+  } else {
+    const deptMatch = findMatchingHierarchyOption(
+      form.departmentId,
+      form.department,
+      lookups.departments,
+    );
+    const deptId = form.departmentId ?? deptMatch?.id;
+    if (hasHierarchySelection(deptId) && Number.isFinite(Number(deptId))) {
+      payload.departmentId = Number(deptId);
+      payload.department_id = Number(deptId);
+    }
   }
 
-  const subDeptId =
-    form.subDepartmentId ??
-    lookups.subDepartments?.find((sd) => sd.name === form.subDepartment)?.id;
-  if (subDeptId != null && Number.isFinite(Number(subDeptId))) {
-    payload.subDepartmentId = Number(subDeptId);
-    payload.sub_department_id = Number(subDeptId);
+  if (
+    !hasPlantSelection ||
+    !hasHierarchySelection(form.department) ||
+    !hasHierarchySelection(form.subDepartment)
+  ) {
+    payload.subDepartmentName = null;
+    payload.subDepartment = null;
+    payload.subDepartmentId = null;
+    payload.sub_department_id = null;
+  } else {
+    const subDeptMatch = findMatchingHierarchyOption(
+      form.subDepartmentId,
+      form.subDepartment,
+      lookups.subDepartments,
+    );
+    const subDeptId = form.subDepartmentId ?? subDeptMatch?.id;
+    if (hasHierarchySelection(subDeptId) && Number.isFinite(Number(subDeptId))) {
+      payload.subDepartmentId = Number(subDeptId);
+      payload.sub_department_id = Number(subDeptId);
+    }
   }
 
-  const lineId =
-    form.lineId ??
-    lookups.lines?.find((l) => l.name === form.line)?.id;
-  if (lineId != null && Number.isFinite(Number(lineId))) {
-    payload.lineId = Number(lineId);
-    payload.line_id = Number(lineId);
+  if (
+    !hasPlantSelection ||
+    !hasHierarchySelection(form.department) ||
+    !hasHierarchySelection(form.subDepartment) ||
+    !hasHierarchySelection(form.line)
+  ) {
+    payload.lineName = null;
+    payload.line = null;
+    payload.lineId = null;
+    payload.line_id = null;
+  } else {
+    const lineMatch = findMatchingHierarchyOption(
+      form.lineId,
+      form.line,
+      lookups.lines,
+    );
+    const lineId = form.lineId ?? lineMatch?.id;
+    if (hasHierarchySelection(lineId) && Number.isFinite(Number(lineId))) {
+      payload.lineId = Number(lineId);
+      payload.line_id = Number(lineId);
+    }
   }
 
-  const machineId =
-    form.machineId ??
-    lookups.machines?.find((m) => m.name === form.machine)?.id;
-  if (machineId != null && Number.isFinite(Number(machineId))) {
-    payload.machineId = Number(machineId);
-    payload.machine_id = Number(machineId);
+  if (
+    !hasHierarchySelection(form.department) ||
+    !hasHierarchySelection(form.subDepartment) ||
+    !hasHierarchySelection(form.line) ||
+    !hasHierarchySelection(form.machine)
+  ) {
+    payload.machineId = null;
+    payload.machine_id = null;
+  } else {
+    const machineMatch = findMatchingHierarchyOption(
+      form.machineId,
+      form.machine,
+      lookups.machines,
+    );
+    const machineId = form.machineId ?? machineMatch?.id;
+    if (hasHierarchySelection(machineId) && Number.isFinite(Number(machineId))) {
+      payload.machineId = Number(machineId);
+      payload.machine_id = Number(machineId);
+    }
   }
 
   const password = asNullable(form.password);
@@ -414,6 +553,7 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const [filterValues, setFilterValues] = useState({});
   const [search, setSearch] = useState("");
@@ -424,10 +564,11 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
   const [form, setForm] = useState(EMPTY_USER_FORM);
   const [showPassword, setShowPassword] = useState(false);
 
+  const { showToast: pushGlobalToast, showSuccess, showError } = useToast();
+
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const [toast, setToast] = useState("");
   const fileInputRef = useRef(null);
 
   const [departments, setDepartments] = useState([]);
@@ -485,14 +626,105 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
           ]);
 
         if (!cancelled) {
-          if (deptRes.status === "fulfilled") {
-            setDepartments(
-              normalizeList(deptRes.value?.data, [
-                "departmentName",
-                "name",
-                "department_name",
-              ]),
+          const loadedPlants =
+            plantRes.status === "fulfilled"
+              ? normalizeList(plantRes.value?.data, [
+                  "plantLocation",
+                  "plantName",
+                  "name",
+                  "plant_name",
+                  "location",
+                ])
+              : [];
+          if (plantRes.status === "fulfilled") {
+            setPlants(loadedPlants);
+            setPlantsError("");
+            setForm((prev) => {
+              if (
+                !hasHierarchySelection(prev.plantId) &&
+                !hasHierarchySelection(prev.plantLocation) &&
+                !hasHierarchySelection(prev.plant)
+              ) {
+                return prev;
+              }
+              const matchedPlant = findMatchingHierarchyOption(
+                prev.plantId,
+                prev.plantLocation || prev.plant,
+                loadedPlants,
+              );
+              if (!matchedPlant) return prev;
+              const label =
+                matchedPlant.raw?.plantLocation || matchedPlant.name;
+              if (
+                String(prev.plantId) === String(matchedPlant.id) &&
+                prev.plantLocation === label
+              ) {
+                return prev;
+              }
+              return {
+                ...prev,
+                plantId: matchedPlant.id,
+                plantLocation: label,
+                plant: String(matchedPlant.id),
+              };
+            });
+          } else {
+            console.error("Failed to load plants:", plantRes.reason);
+            setPlantsError(
+              plantRes.reason?.response?.data?.detail ||
+              plantRes.reason?.response?.data?.message ||
+              "Failed to load plant locations",
             );
+          }
+
+          if (deptRes.status === "fulfilled") {
+            const loadedDepartments = normalizeList(deptRes.value?.data, [
+              "departmentName",
+              "name",
+              "department_name",
+            ]);
+            setDepartments(loadedDepartments);
+            // If Edit User modal is already open before departments finished loading, align department name/id within the chosen plant
+            setForm((prev) => {
+              if (
+                (!hasHierarchySelection(prev.plantId) &&
+                  !hasHierarchySelection(prev.plantLocation)) ||
+                (!hasHierarchySelection(prev.department) &&
+                  !hasHierarchySelection(prev.departmentId))
+              ) {
+                return prev;
+              }
+              const scopedList = loadedDepartments.some(
+                (d) =>
+                  hasHierarchySelection(d.plantId) ||
+                  hasHierarchySelection(d.raw?.plantId) ||
+                  hasHierarchySelection(d.raw?.plantName),
+              )
+                ? filterDepartmentsForPlant(
+                    loadedDepartments,
+                    prev.plantId ?? prev.plantLocation,
+                    loadedPlants,
+                    { fromScopedEndpoint: false },
+                  )
+                : loadedDepartments;
+              const matched = findMatchingHierarchyOption(
+                prev.departmentId,
+                prev.department,
+                scopedList,
+              );
+              if (
+                !matched ||
+                (prev.department === matched.name &&
+                  String(prev.departmentId) === String(matched.id))
+              ) {
+                return prev;
+              }
+              return {
+                ...prev,
+                department: matched.name,
+                departmentId: matched.id,
+              };
+            });
           }
           if (subDeptRes.status === "fulfilled") {
             setSubDepartments(
@@ -519,25 +751,6 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
                 "name",
                 "machine_name",
               ]),
-            );
-          }
-          if (plantRes.status === "fulfilled") {
-            setPlants(
-              normalizeList(plantRes.value?.data, [
-                "plantLocation",
-                "plantName",
-                "name",
-                "plant_name",
-                "location",
-              ]),
-            );
-            setPlantsError("");
-          } else {
-            console.error("Failed to load plants:", plantRes.reason);
-            setPlantsError(
-              plantRes.reason?.response?.data?.detail ||
-              plantRes.reason?.response?.data?.message ||
-              "Failed to load plant locations",
             );
           }
         }
@@ -585,13 +798,157 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       .filter(Boolean);
   }, [shifts]);
 
-  const showToast = (message) => {
-    setToast(message);
+  const handleModalOptionsResolved = useCallback((level, options) => {
+    if (!Array.isArray(options) || options.length === 0) return;
 
-    setTimeout(() => {
-      setToast("");
-    }, 2500);
-  };
+    setForm((prev) => {
+      if (level === "department") {
+        if (
+          !hasHierarchySelection(prev.department) &&
+          !hasHierarchySelection(prev.departmentId)
+        ) {
+          return prev;
+        }
+        const matched = findMatchingHierarchyOption(
+          prev.departmentId,
+          prev.department,
+          options,
+        );
+        if (
+          !matched ||
+          (prev.department === matched.name &&
+            String(prev.departmentId) === String(matched.id))
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          department: matched.name,
+          departmentId: matched.id,
+        };
+      }
+
+      if (level === "subDepartment") {
+        if (
+          !hasHierarchySelection(prev.subDepartment) &&
+          !hasHierarchySelection(prev.subDepartmentId)
+        ) {
+          return prev;
+        }
+        const matched = findMatchingHierarchyOption(
+          prev.subDepartmentId,
+          prev.subDepartment,
+          options,
+        );
+        if (
+          !matched ||
+          (prev.subDepartment === matched.name &&
+            String(prev.subDepartmentId) === String(matched.id))
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          subDepartment: matched.name,
+          subDepartmentId: matched.id,
+        };
+      }
+
+      if (level === "line") {
+        if (
+          !hasHierarchySelection(prev.line) &&
+          !hasHierarchySelection(prev.lineId)
+        ) {
+          return prev;
+        }
+        const matched = findMatchingHierarchyOption(
+          prev.lineId,
+          prev.line,
+          options,
+        );
+        if (
+          !matched ||
+          (prev.line === matched.name &&
+            String(prev.lineId) === String(matched.id))
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          line: matched.name,
+          lineId: matched.id,
+        };
+      }
+
+      if (level === "machine") {
+        if (
+          !hasHierarchySelection(prev.machine) &&
+          !hasHierarchySelection(prev.machineId)
+        ) {
+          return prev;
+        }
+        const matched = findMatchingHierarchyOption(
+          prev.machineId,
+          prev.machine,
+          options,
+        );
+        if (
+          !matched ||
+          (prev.machine === matched.name &&
+            String(prev.machineId) === String(matched.id))
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          machine: matched.name,
+          machineId: matched.id,
+        };
+      }
+
+      return prev;
+    });
+  }, []);
+
+  const {
+    hasPlant: modalHasPlant,
+    hasDept: modalHasDept,
+    hasSubDept: modalHasSubDept,
+    hasLine: modalHasLine,
+    departmentOptions: modalDepartmentOptions,
+    subDepartmentOptions: modalSubDepartmentOptions,
+    lineOptions: modalLineOptions,
+    machineOptions: modalMachineOptions,
+    loadingDepartments: modalLoadingDepts,
+    loadingSubDepartments: modalLoadingSubDepts,
+    loadingLines: modalLoadingLines,
+    loadingMachines: modalLoadingMachines,
+  } = useCascadingHierarchy({
+    enabled: formModalOpen,
+    requirePlant: true,
+    plant: form.plantLocation,
+    plantId: form.plantId,
+    plants,
+    department: form.department,
+    departmentId: form.departmentId,
+    subDepartment: form.subDepartment,
+    subDepartmentId: form.subDepartmentId,
+    line: form.line,
+    lineId: form.lineId,
+    departments,
+    fallbackDepartments: departments,
+    fallbackSubDepartments: subDepartments,
+    fallbackLines: lines,
+    fallbackMachines: machines,
+    onOptionsResolved: handleModalOptionsResolved,
+  });
+
+  const showToast = useCallback(
+    (message, type) => {
+      pushGlobalToast(message, type || inferToastType(message));
+    },
+    [pushGlobalToast],
+  );
 
   /* ===================== LOAD USERS FROM API ===================== */
 
@@ -735,10 +1092,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
   const handleFileUpload = async (event) => {
     const file = event.target.files?.[0];
 
-    if (!file) return;
+    if (!file || uploading) return;
 
     if (!isAuthenticated()) {
-      showToast("Access Denied: You have to login first.");
+      showError("Access Denied: You have to login first.");
       navigate("/");
       return;
     }
@@ -746,15 +1103,9 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     setUploading(true);
 
     try {
-      const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: "array" });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(sheet, { raw: false, defval: "" });
-
-      if (!rows.length) {
-        showToast("No data rows found in the Excel file.");
-        return;
-      }
+      await parseExcelFile(file, {
+        allowedExtensions: [".xlsx", ".xls", ".csv"],
+      });
 
       const formData = new FormData();
       formData.append("file", file);
@@ -766,22 +1117,25 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       setSearch("");
       setCurrentPage(1);
       await refreshUsers();
-      showToast(
-        `Import complete: ${summary.inserted ?? 0} added, ${summary.updated ?? 0
+      showSuccess(
+        `Excel uploaded successfully! ${summary.inserted ?? 0} added, ${
+          summary.updated ?? 0
         } updated.`,
       );
     } catch (error) {
       if (error?.code === "ECONNABORTED") {
-        showToast("Upload timed out. Please try again.");
+        showError("Upload timed out. Please try again.");
       } else if (error?.response?.status === 401) {
         clearSession();
-        showToast(
+        showError(
           getApiErrorMessage(error, "Access Denied: You have to login first."),
         );
         setTimeout(() => navigate("/"), 1500);
       } else {
-        showToast(
-          getApiErrorMessage(error, "Failed to import the Excel file."),
+        showError(
+          error?.response
+            ? getApiErrorMessage(error, "Failed to import the Excel file.")
+            : error?.message || "Failed to import the Excel file.",
         );
       }
       console.error("Excel upload API error:", error);
@@ -794,6 +1148,39 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
+    }
+  };
+
+  /* ===================== DOWNLOAD EXCEL ===================== */
+
+  const handleDownloadExcel = async () => {
+    if (downloading || uploading || loading) return;
+
+    if (!tableRows || tableRows.length === 0) {
+      showError("No users available to export.");
+      return;
+    }
+
+    setDownloading(true);
+    try {
+      const exportRows = buildUsersExportRows(tableRows, USER_COLUMNS);
+      const fileName = formatExportFilename("users_list");
+      const result = await exportRowsToExcel({
+        rows: exportRows,
+        sheetName: "Users",
+        fileName,
+      });
+
+      showSuccess(
+        `Excel downloaded successfully! Exported ${result.count} ${
+          result.count === 1 ? "user" : "users"
+        } to ${result.fileName}.`,
+      );
+    } catch (error) {
+      console.error("Excel export error:", error);
+      showError(error?.message || "Failed to export users to Excel. Please try again.");
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -890,6 +1277,62 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     const isInactive = isUserInactive(user);
     const currentStatus = isInactive ? "Inactive" : "Active";
 
+    // Pre-populate Plant first, then reconcile Department -> Sub-Department -> Line -> Machine
+    const matchedDeptMeta =
+      !hasHierarchySelection(user.plantLocation) &&
+      !hasHierarchySelection(user.plantName) &&
+      !hasHierarchySelection(user.plant) &&
+      !hasHierarchySelection(user.plantId)
+        ? findMatchingHierarchyOption(user.departmentId, user.department, departments)
+        : null;
+
+    const initialPlantId = hasHierarchySelection(user.plantId)
+      ? user.plantId
+      : matchedDeptMeta?.option?.plantId ??
+        matchedDeptMeta?.option?.raw?.plantId ??
+        null;
+    const initialPlantLocation =
+      user.plantLocation ||
+      user.plantName ||
+      matchedDeptMeta?.option?.plantName ||
+      matchedDeptMeta?.option?.raw?.plantName ||
+      "";
+    const initialPlantKey = hasHierarchySelection(initialPlantId)
+      ? initialPlantId
+      : initialPlantLocation || user.plant || "";
+
+    const hasDeptPlantMeta = departments.some(
+      (d) =>
+        hasHierarchySelection(d.plantId) ||
+        hasHierarchySelection(d.raw?.plantId) ||
+        hasHierarchySelection(d.raw?.plantName),
+    );
+    const scopedInitialDepts =
+      hasHierarchySelection(initialPlantKey) && hasDeptPlantMeta
+        ? filterDepartmentsForPlant(departments, initialPlantKey, plants, {
+            fromScopedEndpoint: false,
+          })
+        : departments;
+
+    const reconciledHierarchy = reconcileUserHierarchyState(
+      {
+        ...user,
+        plantId: initialPlantId,
+        plantLocation: initialPlantLocation,
+        plant: hasHierarchySelection(initialPlantId)
+          ? String(initialPlantId)
+          : user.plant || "",
+      },
+      {
+        plants,
+        departments: scopedInitialDepts,
+        subDepartments,
+        lines,
+        machines,
+        requirePlant: true,
+      },
+    );
+
     setForm({
       ...EMPTY_USER_FORM,
       ...user,
@@ -901,13 +1344,17 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       joiningDate: toDateInputValue(user.joiningDate || user.dateOfJoining || ""),
       leavingDate: toDateInputValue(user.leavingDate || ""),
       companyName: user.companyName || "",
-      department: user.department || user.departmentName || "",
-      subDepartment: user.subDepartment || user.subDepartmentName || "",
-      line: user.line || user.lineName || "",
-      machine: user.machine || user.machineName || "",
+      department: reconciledHierarchy.department,
+      departmentId: reconciledHierarchy.departmentId,
+      subDepartment: reconciledHierarchy.subDepartment,
+      subDepartmentId: reconciledHierarchy.subDepartmentId,
+      line: reconciledHierarchy.line,
+      lineId: reconciledHierarchy.lineId,
+      machine: reconciledHierarchy.machine,
+      machineId: reconciledHierarchy.machineId,
       shift: user.shift || "",
-      plant: user.plant || (user.plantId != null ? String(user.plantId) : ""),
-      plantLocation: user.plantLocation || "",
+      plant: reconciledHierarchy.plant,
+      plantLocation: reconciledHierarchy.plantLocation,
       grade: user.grade || "",
       designation: user.designation || "",
       category: user.category || "",
@@ -923,12 +1370,8 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       status: currentStatus,
       active: !isInactive,
       is_active: !isInactive,
-      departmentId: user.departmentId ?? null,
-      subDepartmentId: user.subDepartmentId ?? null,
-      lineId: user.lineId ?? null,
-      machineId: user.machineId ?? null,
       shiftId: user.shiftId ?? null,
-      plantId: user.plantId ?? null,
+      plantId: reconciledHierarchy.plantId,
       password: "",
     });
     setShowPassword(false);
@@ -966,14 +1409,26 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       return;
     }
 
+    const hierarchyValidationError = validateUserHierarchySubmission(nextForm, {
+      modalDepartmentOptions,
+      modalLoadingDepts,
+    });
+    if (hierarchyValidationError) {
+      showToast(hierarchyValidationError);
+      return;
+    }
+
     setSaving(true);
 
     try {
       const lookups = {
-        departments,
-        subDepartments,
-        lines,
-        machines,
+        departments: modalHasPlant ? modalDepartmentOptions : [],
+        subDepartments: mergeUniqueHierarchyOptions(
+          modalSubDepartmentOptions,
+          subDepartments,
+        ),
+        lines: mergeUniqueHierarchyOptions(modalLineOptions, lines),
+        machines: mergeUniqueHierarchyOptions(modalMachineOptions, machines),
         plants,
         shifts,
       };
@@ -1023,14 +1478,54 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
           dateOfJoining: nextForm.joiningDate ?? apiUser.joiningDate ?? editingUser.joiningDate,
           leavingDate: nextForm.leavingDate ?? apiUser.leavingDate ?? editingUser.leavingDate,
           companyName: nextForm.companyName ?? apiUser.companyName ?? editingUser.companyName,
-          department: nextForm.department ?? apiUser.department ?? editingUser.department,
-          departmentId: nextForm.departmentId ?? apiUser.departmentId ?? editingUser.departmentId,
-          subDepartment: nextForm.subDepartment ?? apiUser.subDepartment ?? editingUser.subDepartment,
-          subDepartmentId: nextForm.subDepartmentId ?? apiUser.subDepartmentId ?? editingUser.subDepartmentId,
-          line: nextForm.line ?? apiUser.line ?? editingUser.line,
-          lineId: nextForm.lineId ?? apiUser.lineId ?? editingUser.lineId,
-          machine: nextForm.machine ?? apiUser.machine ?? editingUser.machine,
-          machineId: nextForm.machineId ?? apiUser.machineId ?? editingUser.machineId,
+          department: hasHierarchySelection(nextForm.department)
+            ? nextForm.department
+            : "",
+          departmentId: hasHierarchySelection(nextForm.department)
+            ? (nextForm.departmentId ?? apiUser.departmentId ?? editingUser.departmentId ?? null)
+            : null,
+          subDepartment:
+            hasHierarchySelection(nextForm.department) &&
+            hasHierarchySelection(nextForm.subDepartment)
+              ? nextForm.subDepartment
+              : "",
+          subDepartmentId:
+            hasHierarchySelection(nextForm.department) &&
+            hasHierarchySelection(nextForm.subDepartment)
+              ? (nextForm.subDepartmentId ??
+                apiUser.subDepartmentId ??
+                editingUser.subDepartmentId ??
+                null)
+              : null,
+          line:
+            hasHierarchySelection(nextForm.department) &&
+            hasHierarchySelection(nextForm.subDepartment) &&
+            hasHierarchySelection(nextForm.line)
+              ? nextForm.line
+              : "",
+          lineId:
+            hasHierarchySelection(nextForm.department) &&
+            hasHierarchySelection(nextForm.subDepartment) &&
+            hasHierarchySelection(nextForm.line)
+              ? (nextForm.lineId ?? apiUser.lineId ?? editingUser.lineId ?? null)
+              : null,
+          machine:
+            hasHierarchySelection(nextForm.department) &&
+            hasHierarchySelection(nextForm.subDepartment) &&
+            hasHierarchySelection(nextForm.line) &&
+            hasHierarchySelection(nextForm.machine)
+              ? nextForm.machine
+              : "",
+          machineId:
+            hasHierarchySelection(nextForm.department) &&
+            hasHierarchySelection(nextForm.subDepartment) &&
+            hasHierarchySelection(nextForm.line) &&
+            hasHierarchySelection(nextForm.machine)
+              ? (nextForm.machineId ??
+                apiUser.machineId ??
+                editingUser.machineId ??
+                null)
+              : null,
           shift: nextForm.shift ?? apiUser.shift ?? editingUser.shift,
           plant: nextForm.plant ?? apiUser.plant ?? editingUser.plant,
           plantLocation: nextForm.plantLocation ?? apiUser.plantLocation ?? editingUser.plantLocation,
@@ -1100,6 +1595,13 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
           active: finalActive,
           is_active: finalActive,
         };
+
+        saveUserLocalOverride(newUser);
+        window.dispatchEvent(
+          new CustomEvent("ntf:user-updated", {
+            detail: newUser,
+          }),
+        );
 
         setUsers((prevUsers) => [newUser, ...prevUsers]);
         setFormModalOpen(false);
@@ -1229,51 +1731,68 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     }
 
     if (field.key === "department") {
-      const rawOptions = departments.map((d) => d.name);
+      const matchedDept = modalHasPlant
+        ? findMatchingHierarchyOption(
+            form.departmentId,
+            value,
+            modalDepartmentOptions,
+          )
+        : null;
+      const activeValue = modalHasPlant
+        ? matchedDept
+          ? matchedDept.name
+          : modalLoadingDepts
+            ? value
+            : ""
+        : "";
+      const rawOptions = modalDepartmentOptions.map((d) => d.name);
       const options =
-        value && !rawOptions.includes(value)
-          ? [value, ...rawOptions]
+        modalHasPlant &&
+        modalLoadingDepts &&
+        activeValue &&
+        !rawOptions.some(
+          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+        )
+          ? [activeValue, ...rawOptions]
           : rawOptions;
 
       return (
         <div className="relative">
           <select
-            value={value}
+            value={activeValue}
+            disabled={!modalHasPlant}
             onChange={(event) => {
               const selectedName = event.target.value;
-              const deptObj = departments.find((d) => d.name === selectedName);
-              setForm((previous) => {
-                const next = {
-                  ...previous,
-                  department: selectedName,
-                  departmentId: deptObj?.id ?? null,
-                };
-                if (
-                  previous.subDepartment &&
-                  deptObj?.id &&
-                  subDepartments.some(
-                    (sd) =>
-                      sd.name === previous.subDepartment &&
-                      sd.departmentId &&
-                      String(sd.departmentId) !== String(deptObj.id),
-                  )
-                ) {
-                  next.subDepartment = "";
-                  next.subDepartmentId = null;
-                  next.line = "";
-                  next.lineId = null;
-                  next.machine = "";
-                  next.machineId = null;
-                }
-                return next;
-              });
+              const deptObj = findMatchingHierarchyOption(
+                selectedName,
+                selectedName,
+                modalDepartmentOptions,
+              );
+              // Changing or clearing Department resets Sub-Department, Line, and Machine
+              setForm((previous) => ({
+                ...previous,
+                department: selectedName,
+                departmentId: deptObj?.id ?? null,
+                subDepartment: "",
+                subDepartmentId: null,
+                line: "",
+                lineId: null,
+                machine: "",
+                machineId: null,
+              }));
             }}
-            className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
+            className={`${inputClass} appearance-none pr-9 ${
+              !modalHasPlant
+                ? "bg-slate-100 opacity-50 cursor-not-allowed"
+                : "bg-white cursor-pointer"
+            }`}
           >
             <option value="">
-              {loadingDropdowns && departments.length === 0
-                ? "Loading departments..."
-                : "Select department"}
+              {!modalHasPlant
+                ? "Select Plant first"
+                : (loadingDropdowns || modalLoadingDepts) && options.length === 0
+                  ? "Loading departments..."
+                  : "Select department"}
             </option>
             {options.map((option) => (
               <option key={option} value={option}>
@@ -1289,69 +1808,63 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     }
 
     if (field.key === "subDepartment") {
-      const selectedDept = departments.find((d) => d.name === form.department);
-      const filtered = selectedDept?.id
-        ? subDepartments.filter(
-          (sd) =>
-            !sd.departmentId ||
-            String(sd.departmentId) === String(selectedDept.id),
-        )
-        : subDepartments;
-      const activeList = filtered.length > 0 ? filtered : subDepartments;
-      const rawOptions = activeList.map((sd) => sd.name);
+      const matchedSub = modalHasDept
+        ? findMatchingHierarchyOption(
+            form.subDepartmentId,
+            value,
+            modalSubDepartmentOptions,
+          )
+        : null;
+      const activeValue = modalHasDept
+        ? matchedSub
+          ? matchedSub.name
+          : value
+        : "";
+      const rawOptions = modalSubDepartmentOptions.map((sd) => sd.name);
       const options =
-        value && !rawOptions.includes(value)
-          ? [value, ...rawOptions]
+        modalHasDept &&
+        activeValue &&
+        !rawOptions.some(
+          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+        )
+          ? [activeValue, ...rawOptions]
           : rawOptions;
 
       return (
         <div className="relative">
           <select
-            value={value}
+            value={activeValue}
+            disabled={!modalHasDept}
             onChange={(event) => {
               const selectedName = event.target.value;
-              const subDeptObj = subDepartments.find(
-                (sd) => sd.name === selectedName,
+              const subDeptObj = findMatchingHierarchyOption(
+                selectedName,
+                selectedName,
+                modalSubDepartmentOptions,
               );
-              setForm((previous) => {
-                const next = {
-                  ...previous,
-                  subDepartment: selectedName,
-                  subDepartmentId: subDeptObj?.id ?? null,
-                };
-                if (subDeptObj?.departmentId && !previous.department) {
-                  const parentDept = departments.find(
-                    (d) => String(d.id) === String(subDeptObj.departmentId),
-                  );
-                  if (parentDept) {
-                    next.department = parentDept.name;
-                    next.departmentId = parentDept.id;
-                  }
-                }
-                if (
-                  previous.line &&
-                  subDeptObj?.id &&
-                  lines.some(
-                    (l) =>
-                      l.name === previous.line &&
-                      l.subDepartmentId &&
-                      String(l.subDepartmentId) !== String(subDeptObj.id),
-                  )
-                ) {
-                  next.line = "";
-                  next.lineId = null;
-                  next.machine = "";
-                  next.machineId = null;
-                }
-                return next;
-              });
+              // Changing or clearing Sub-Department resets Line and Machine
+              setForm((previous) => ({
+                ...previous,
+                subDepartment: selectedName,
+                subDepartmentId: subDeptObj?.id ?? null,
+                line: "",
+                lineId: null,
+                machine: "",
+                machineId: null,
+              }));
             }}
-            className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
+            className={`${inputClass} appearance-none pr-9 ${
+              !modalHasDept
+                ? "bg-slate-100 opacity-50 cursor-not-allowed"
+                : "bg-white cursor-pointer"
+            }`}
           >
             <option value="">
-              {loadingDropdowns && subDepartments.length === 0
-                ? "Loading sub-departments..."
-                : "Select sub-department"}
+              {!modalHasDept
+                ? "Select department first"
+                : modalLoadingSubDepts && options.length === 0
+                  ? "Loading sub-departments..."
+                  : "Select sub-department"}
             </option>
             {options.map((option) => (
               <option key={option} value={option}>
@@ -1367,86 +1880,57 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     }
 
     if (field.key === "line") {
-      const selectedSubDept = subDepartments.find(
-        (sd) => sd.name === form.subDepartment,
-      );
-      const selectedDept = departments.find((d) => d.name === form.department);
-
-      let filtered = lines;
-      if (selectedSubDept?.id) {
-        filtered = lines.filter(
-          (l) =>
-            !l.subDepartmentId ||
-            String(l.subDepartmentId) === String(selectedSubDept.id),
-        );
-      } else if (selectedDept?.id) {
-        filtered = lines.filter(
-          (l) =>
-            !l.departmentId ||
-            String(l.departmentId) === String(selectedDept.id),
-        );
-      }
-
-      const activeList = filtered.length > 0 ? filtered : lines;
-      const rawOptions = activeList.map((l) => l.name);
+      const matchedLine = modalHasSubDept
+        ? findMatchingHierarchyOption(form.lineId, value, modalLineOptions)
+        : null;
+      const activeValue = modalHasSubDept
+        ? matchedLine
+          ? matchedLine.name
+          : value
+        : "";
+      const rawOptions = modalLineOptions.map((l) => l.name);
       const options =
-        value && !rawOptions.includes(value)
-          ? [value, ...rawOptions]
+        modalHasSubDept &&
+        activeValue &&
+        !rawOptions.some(
+          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+        )
+          ? [activeValue, ...rawOptions]
           : rawOptions;
 
       return (
         <div className="relative">
           <select
-            value={value}
+            value={activeValue}
+            disabled={!modalHasSubDept}
             onChange={(event) => {
               const selectedName = event.target.value;
-              const lineObj = lines.find((l) => l.name === selectedName);
-              setForm((previous) => {
-                const next = {
-                  ...previous,
-                  line: selectedName,
-                  lineId: lineObj?.id ?? null,
-                };
-                if (lineObj?.subDepartmentId && !previous.subDepartment) {
-                  const parentSub = subDepartments.find(
-                    (sd) => String(sd.id) === String(lineObj.subDepartmentId),
-                  );
-                  if (parentSub) {
-                    next.subDepartment = parentSub.name;
-                    next.subDepartmentId = parentSub.id;
-                    if (parentSub.departmentId && !previous.department) {
-                      const parentDept = departments.find(
-                        (d) => String(d.id) === String(parentSub.departmentId),
-                      );
-                      if (parentDept) {
-                        next.department = parentDept.name;
-                        next.departmentId = parentDept.id;
-                      }
-                    }
-                  }
-                }
-                if (
-                  previous.machine &&
-                  lineObj?.id &&
-                  machines.some(
-                    (m) =>
-                      m.name === previous.machine &&
-                      m.lineId &&
-                      String(m.lineId) !== String(lineObj.id),
-                  )
-                ) {
-                  next.machine = "";
-                  next.machineId = null;
-                }
-                return next;
-              });
+              const lineObj = findMatchingHierarchyOption(
+                selectedName,
+                selectedName,
+                modalLineOptions,
+              );
+              // Changing or clearing Line resets Machine
+              setForm((previous) => ({
+                ...previous,
+                line: selectedName,
+                lineId: lineObj?.id ?? null,
+                machine: "",
+                machineId: null,
+              }));
             }}
-            className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
+            className={`${inputClass} appearance-none pr-9 ${
+              !modalHasSubDept
+                ? "bg-slate-100 opacity-50 cursor-not-allowed"
+                : "bg-white cursor-pointer"
+            }`}
           >
             <option value="">
-              {loadingDropdowns && lines.length === 0
-                ? "Loading lines..."
-                : "Select line"}
+              {!modalHasSubDept
+                ? "Select sub-department first"
+                : modalLoadingLines && options.length === 0
+                  ? "Loading lines..."
+                  : "Select line"}
             </option>
             {options.map((option) => (
               <option key={option} value={option}>
@@ -1462,71 +1946,58 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     }
 
     if (field.key === "machine") {
-      const selectedLine = lines.find((l) => l.name === form.line);
-      const filtered = selectedLine?.id
-        ? machines.filter(
-          (m) =>
-            !m.lineId || String(m.lineId) === String(selectedLine.id),
-        )
-        : machines;
-      const activeList = filtered.length > 0 ? filtered : machines;
-      const rawOptions = activeList.map((m) => m.name);
+      const matchedMachine = modalHasLine
+        ? findMatchingHierarchyOption(
+            form.machineId,
+            value,
+            modalMachineOptions,
+          )
+        : null;
+      const activeValue = modalHasLine
+        ? matchedMachine
+          ? matchedMachine.name
+          : value
+        : "";
+      const rawOptions = modalMachineOptions.map((m) => m.name);
       const options =
-        value && !rawOptions.includes(value)
-          ? [value, ...rawOptions]
+        modalHasLine &&
+        activeValue &&
+        !rawOptions.some(
+          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+        )
+          ? [activeValue, ...rawOptions]
           : rawOptions;
 
       return (
         <div className="relative">
           <select
-            value={value}
+            value={activeValue}
+            disabled={!modalHasLine}
             onChange={(event) => {
               const selectedName = event.target.value;
-              const machObj = machines.find((m) => m.name === selectedName);
-              setForm((previous) => {
-                const next = {
-                  ...previous,
-                  machine: selectedName,
-                  machineId: machObj?.id ?? null,
-                };
-                if (machObj?.lineId && !previous.line) {
-                  const parentLine = lines.find(
-                    (l) => String(l.id) === String(machObj.lineId),
-                  );
-                  if (parentLine) {
-                    next.line = parentLine.name;
-                    next.lineId = parentLine.id;
-                    if (parentLine.subDepartmentId && !previous.subDepartment) {
-                      const parentSub = subDepartments.find(
-                        (sd) =>
-                          String(sd.id) === String(parentLine.subDepartmentId),
-                      );
-                      if (parentSub) {
-                        next.subDepartment = parentSub.name;
-                        next.subDepartmentId = parentSub.id;
-                        if (parentSub.departmentId && !previous.department) {
-                          const parentDept = departments.find(
-                            (d) =>
-                              String(d.id) === String(parentSub.departmentId),
-                          );
-                          if (parentDept) {
-                            next.department = parentDept.name;
-                            next.departmentId = parentDept.id;
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-                return next;
-              });
+              const machObj = findMatchingHierarchyOption(
+                selectedName,
+                selectedName,
+                modalMachineOptions,
+              );
+              setForm((previous) => ({
+                ...previous,
+                machine: selectedName,
+                machineId: machObj?.id ?? null,
+              }));
             }}
-            className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
+            className={`${inputClass} appearance-none pr-9 ${
+              !modalHasLine
+                ? "bg-slate-100 opacity-50 cursor-not-allowed"
+                : "bg-white cursor-pointer"
+            }`}
           >
             <option value="">
-              {loadingDropdowns && machines.length === 0
-                ? "Loading machines..."
-                : "Select machine"}
+              {!modalHasLine
+                ? "Select line first"
+                : modalLoadingMachines && options.length === 0
+                  ? "Loading machines..."
+                  : "Select machine"}
             </option>
             {options.map((option) => (
               <option key={option} value={option}>
@@ -1585,23 +2056,18 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     }
 
     if (field.key === "plantLocation") {
+      const matchedExistingPlant = findMatchingHierarchyOption(
+        form.plantId,
+        form.plantLocation || form.plant,
+        plants,
+      );
       let plantSelectValue = "";
-      if (form.plantId != null && form.plantId !== "") {
+      if (matchedExistingPlant) {
+        plantSelectValue = String(matchedExistingPlant.id);
+      } else if (hasHierarchySelection(form.plantId)) {
         plantSelectValue = String(form.plantId);
-      } else if (form.plantLocation) {
-        const matched = plants.find(
-          (p) =>
-            String(p.id) === String(form.plantLocation) ||
-            p.name === form.plantLocation ||
-            p.raw?.plantName === form.plantLocation ||
-            p.raw?.plantLocation === form.plantLocation,
-        );
-        if (matched) plantSelectValue = String(matched.id);
-      } else if (form.plant) {
-        const matched = plants.find(
-          (p) => String(p.id) === String(form.plant) || p.name === form.plant,
-        );
-        if (matched) plantSelectValue = String(matched.id);
+      } else if (hasHierarchySelection(form.plantLocation)) {
+        plantSelectValue = String(form.plantLocation);
       }
 
       const isUnknownValue =
@@ -1616,11 +2082,20 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
               onChange={(event) => {
                 const selectedId = event.target.value;
                 if (!selectedId) {
+                  // Clearing Plant clears all downstream hierarchy fields
                   setForm((previous) => ({
                     ...previous,
                     plantLocation: "",
                     plantId: null,
                     plant: "",
+                    department: "",
+                    departmentId: null,
+                    subDepartment: "",
+                    subDepartmentId: null,
+                    line: "",
+                    lineId: null,
+                    machine: "",
+                    machineId: null,
                   }));
                   return;
                 }
@@ -1633,11 +2108,20 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
                   matchedPlant?.raw?.plantName ||
                   `Plant #${selectedId}`;
 
+                // Changing Plant resets Department, Sub-Department, Line, and Machine
                 setForm((previous) => ({
                   ...previous,
                   plantLocation: plantLabel,
                   plantId: matchedPlant?.id ?? (Number(selectedId) || selectedId),
                   plant: String(matchedPlant?.id ?? selectedId),
+                  department: "",
+                  departmentId: null,
+                  subDepartment: "",
+                  subDepartmentId: null,
+                  line: "",
+                  lineId: null,
+                  machine: "",
+                  machineId: null,
                 }));
               }}
               className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer ${plantsError
@@ -1786,17 +2270,39 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
           />
 
           <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={uploading}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 hover:border-[#0284c7] hover:text-[#0284c7] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+            disabled={uploading || downloading}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 hover:border-[#0284c7] hover:text-[#0284c7] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto cursor-pointer"
           >
-            <UploadCloud size={15} />
-            Upload Excel
+            {uploading ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <UploadCloud size={15} />
+            )}
+            {uploading ? "Uploading..." : "Upload Excel"}
           </button>
 
           <button
+            type="button"
+            onClick={handleDownloadExcel}
+            disabled={downloading || uploading || loading}
+            aria-label="Export Excel"
+            title="Export Excel"
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 hover:border-[#0284c7] hover:text-[#0284c7] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto cursor-pointer"
+          >
+            {downloading ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <Download size={15} />
+            )}
+            {downloading ? "Exporting..." : "Export Excel"}
+          </button>
+
+          <button
+            type="button"
             onClick={openAddModal}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors sm:w-auto"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors sm:w-auto cursor-pointer"
           >
             <CirclePlus size={15} />
             Add User
@@ -1813,9 +2319,6 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
             setCurrentPage(1);
           }}
           departmentOptions={departments}
-          subDepartmentOptions={subDepartments}
-          lineOptions={lines}
-          machineOptions={machines}
           shiftOptions={shiftOptions}
         />
       </div>
@@ -2195,12 +2698,6 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
         </div>
       )}
 
-      {/* TOAST */}
-      {toast && (
-        <div className="fixed bottom-4 right-4 z-[1000] max-w-[calc(100vw-2rem)] rounded-lg bg-slate-900/95 text-white px-4 py-2.5 text-xs font-semibold shadow-xl backdrop-blur-md sm:bottom-6 sm:right-6">
-          {toast}
-        </div>
-      )}
     </div>
   );
 };

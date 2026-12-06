@@ -9,6 +9,8 @@ import {
   hasUserShape,
   SEED_EMPLOYEES,
 } from "./userSchema";
+import { matchesHierarchyFilterValue } from "@/utils/hierarchyCascade";
+import { matchesDateFilterRange } from "@/utils/dateFilterUtils";
 
 export {
   GENDER_OPTIONS,
@@ -94,29 +96,18 @@ export const getOperatorDepartmentOptions = (operators) =>
     "Admin",
   ]);
 
-const toIsoDateString = (val) => {
-  if (!val) return "";
-  const str = String(val).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.substring(0, 10);
-  const parts = str.split(/[-/]/);
-  if (parts.length === 3 && parts[2].length === 4) {
-    const day = parts[0].padStart(2, "0");
-    const month = parts[1].padStart(2, "0");
-    const year = parts[2];
-    return `${year}-${month}-${day}`;
-  }
-  return str;
-};
-
 export const filterOperators = (
   operators,
   {
     search = "",
     department = "",
+    departmentName = "",
     subDepartment = "",
+    subDepartmentName = "",
     line = "",
+    lineName = "",
     machine = "",
+    machineName = "",
     startDate = "",
     endDate = "",
     fromDate = "",
@@ -125,8 +116,7 @@ export const filterOperators = (
   } = {},
 ) => {
   const query = search.toLowerCase();
-  const effectiveStart = startDate || fromDate || (date && date.includes(" to ") ? date.split(" to ")[0] : date);
-  const effectiveEnd = endDate || toDate || (date && date.includes(" to ") ? date.split(" to ")[1] : date);
+  const dateFilter = { startDate, endDate, fromDate, toDate, date };
 
   return operators.filter((operator) => {
     const text = USER_COLUMNS.map((column) => operator[column.key])
@@ -135,37 +125,31 @@ export const filterOperators = (
       .toLowerCase();
 
     const matchesText = !query || text.includes(query);
-    const matchesDepartment =
-      !department ||
-      operator.department === department ||
-      operator.departmentName === department ||
-      String(operator.departmentId) === String(department);
-    const matchesSubDepartment =
-      !subDepartment ||
-      operator.subDepartment === subDepartment ||
-      operator.subDepartmentName === subDepartment ||
-      String(operator.subDepartmentId) === String(subDepartment);
-    const matchesLine =
-      !line ||
-      operator.line === line ||
-      operator.lineName === line ||
-      String(operator.lineId) === String(line);
-    const matchesMachine =
-      !machine ||
-      operator.machine === machine ||
-      operator.machineName === machine ||
-      String(operator.machineId) === String(machine);
+    const matchesDepartment = matchesHierarchyFilterValue(
+      [operator.department, operator.departmentName, operator.departmentId],
+      department,
+      departmentName,
+    );
+    const matchesSubDepartment = matchesHierarchyFilterValue(
+      [operator.subDepartment, operator.subDepartmentName, operator.subDepartmentId],
+      subDepartment,
+      subDepartmentName,
+    );
+    const matchesLine = matchesHierarchyFilterValue(
+      [operator.line, operator.lineName, operator.lineId],
+      line,
+      lineName,
+    );
+    const matchesMachine = matchesHierarchyFilterValue(
+      [operator.machine, operator.machineName, operator.machineId],
+      machine,
+      machineName,
+    );
 
-    let matchesDate = true;
-    if (effectiveStart || effectiveEnd) {
-      const opDateStr = toIsoDateString(
-        operator.joiningDate || operator.dateOfJoin || operator.date || operator.createdAt
-      );
-      if (opDateStr) {
-        if (effectiveStart && opDateStr < effectiveStart) matchesDate = false;
-        if (effectiveEnd && opDateStr > effectiveEnd) matchesDate = false;
-      }
-    }
+    const matchesDate = matchesDateFilterRange(
+      operator.joiningDate || operator.dateOfJoin || operator.date || operator.createdAt,
+      dateFilter,
+    );
 
     return (
       matchesText &&

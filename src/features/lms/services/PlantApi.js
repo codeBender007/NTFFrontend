@@ -1,15 +1,103 @@
 import api from "../../../api/axios.js";
+import { extractHierarchyArray } from "../../../utils/hierarchyCascade.js";
+
+const DEFAULT_PLANTS_FETCH_LIMIT = 1000;
 
 // Cache for plants list to avoid redundant requests across components and page navigations
 let plantsCache = null;
 let plantsInFlightPromise = null;
+
+/**
+ * Wraps a shared promise with an optional per-caller AbortSignal so unmounting one
+ * consumer (e.g. React StrictMode double-invoke) never cancels the underlying HTTP
+ * request for other still-mounted consumers.
+ */
+const raceWithSignal = (promise, signal) => {
+    if (!signal) return promise;
+    if (signal.aborted) {
+        const abortErr = new Error("Aborted");
+        abortErr.name = "AbortError";
+        abortErr.code = "ERR_CANCELED";
+        return Promise.reject(abortErr);
+    }
+
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            const abortErr = new Error("Aborted");
+            abortErr.name = "AbortError";
+            abortErr.code = "ERR_CANCELED";
+            reject(abortErr);
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        promise.then(
+            (val) => {
+                signal.removeEventListener("abort", onAbort);
+                resolve(val);
+            },
+            (err) => {
+                signal.removeEventListener("abort", onAbort);
+                reject(err);
+            }
+        );
+    });
+};
+
+const fetchAllPlantsFromApi = async () => {
+    let firstResponse;
+    try {
+        firstResponse = await api.get("/lms/plants/", {
+            params: { limit: DEFAULT_PLANTS_FETCH_LIMIT },
+        });
+    } catch (err) {
+        const status = err?.response?.status;
+        // Fallback cleanly if backend rejects query params on /lms/plants/
+        if (status === 400 || status === 422) {
+            return api.get("/lms/plants/");
+        }
+        throw err;
+    }
+
+    const payload = firstResponse?.data;
+    const firstList = extractHierarchyArray(payload);
+    const total = Number(payload?.total ?? payload?.data?.total ?? 0);
+
+    // If the backend returned a partial paginated slice (total > received), fetch all remaining pages
+    if (
+        Number.isFinite(total) &&
+        total > firstList.length &&
+        firstList.length > 0
+    ) {
+        const collected = [...firstList];
+        const pageSize = firstList.length;
+        let skip = collected.length;
+        let safety = 0;
+
+        while (collected.length < total && safety < 20) {
+            safety += 1;
+            const nextRes = await api.get("/lms/plants/", {
+                params: { skip, limit: pageSize },
+            });
+            const nextItems = extractHierarchyArray(nextRes?.data);
+            if (!nextItems.length) break;
+            collected.push(...nextItems);
+            skip += nextItems.length;
+        }
+
+        return {
+            ...firstResponse,
+            data: collected,
+        };
+    }
+
+    return firstResponse;
+};
 
 const PlantApi = {
     /**
      * Get all plants with in-memory caching and in-flight request deduplication.
      * @param {Object} [options]
      * @param {boolean} [options.forceRefresh=false] - Force bypass of cached data
-     * @param {AbortSignal} [options.signal] - AbortController signal
+     * @param {AbortSignal} [options.signal] - Optional per-caller AbortController signal
      * @returns {Promise<any>}
      */
     getPlants: (options = {}) => {
@@ -18,23 +106,20 @@ const PlantApi = {
 
         // If cached and fresh, return cached response directly
         if (plantsCache && !forceRefresh) {
-            return Promise.resolve(plantsCache);
+            return raceWithSignal(Promise.resolve(plantsCache), signal);
         }
 
         // If a request is already in-flight, reuse the shared in-flight promise
         if (plantsInFlightPromise && !forceRefresh) {
-            return plantsInFlightPromise;
+            return raceWithSignal(plantsInFlightPromise, signal);
         }
 
-        const axiosConfig = signal ? { signal } : {};
-        const requestPromise = api
-            .get("/lms/plants/", axiosConfig)
+        const requestPromise = fetchAllPlantsFromApi()
             .then((res) => {
                 plantsCache = res;
                 return res;
             })
             .catch((err) => {
-                // If this request failed or was aborted, clear cache so future attempts can retry
                 plantsCache = null;
                 throw err;
             })
@@ -42,12 +127,8 @@ const PlantApi = {
                 plantsInFlightPromise = null;
             });
 
-        // Store active in-flight request unless already aborted
-        if (!signal?.aborted) {
-            plantsInFlightPromise = requestPromise;
-        }
-
-        return requestPromise;
+        plantsInFlightPromise = requestPromise;
+        return raceWithSignal(requestPromise, signal);
     },
 
     /**

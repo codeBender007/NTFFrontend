@@ -65,6 +65,9 @@ export default function Navbar({ onToggleSidebar, isSidebarOpen, title, children
       ) {
         return '10 Cycle Operator'
       }
+      if (path.includes('/lms/trainee')) {
+        return 'Trainee Employee'
+      }
       if (path.includes('/lms/users') || path.includes('/lms/user')) {
         return 'Users'
       }

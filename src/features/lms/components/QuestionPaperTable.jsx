@@ -10,6 +10,7 @@ import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import ErrorOutlineOutlinedIcon from "@mui/icons-material/ErrorOutlineOutlined";
 import RefreshOutlinedIcon from "@mui/icons-material/RefreshOutlined";
 import Filters from "../../../components/Filters";
+import { matchesDateFilterRange } from "@/utils/dateFilterUtils";
 import QuestionPaperApi, {
   getApiErrorMessage,
   mapApiResponseToPaper,
@@ -27,13 +28,17 @@ const QuestionPaperTable = ({
   const navigate = useNavigate();
   const isControlled = Array.isArray(customRows);
 
-  const [rows, setRows] = useState(() => (isControlled ? customRows : []));
-  const [loading, setLoading] = useState(!isControlled);
-  const [error, setError] = useState(null);
+  const [internalRows, setRows] = useState([]);
+  const [internalLoading, setLoading] = useState(!isControlled);
+  const [internalError, setError] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [filterValues, setFilterValues] = useState({});
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
+
+  const rows = isControlled ? customRows : internalRows;
+  const loading = isControlled ? false : internalLoading;
+  const error = isControlled ? null : internalError;
 
   const fetchPapers = useCallback(async (signal) => {
     setLoading(true);
@@ -60,16 +65,17 @@ const QuestionPaperTable = ({
 
   useEffect(() => {
     if (isControlled) {
-      setRows(customRows);
-      setLoading(false);
-      setError(null);
       return;
     }
 
     const controller = new AbortController();
-    fetchPapers(controller.signal);
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        fetchPapers(controller.signal);
+      }
+    });
     return () => controller.abort();
-  }, [isControlled, customRows, fetchPapers]);
+  }, [isControlled, fetchPapers]);
 
   const handleDeleteRow = async (paper) => {
     if (!paper?.id) return;
@@ -166,6 +172,15 @@ const QuestionPaperTable = ({
         String(raw.machine_id ?? meta.machineId ?? "").toLowerCase() === f ||
         String(raw.machine_name ?? meta.machines ?? "").toLowerCase() === f;
       if (!match) return false;
+    }
+
+    if (
+      !matchesDateFilterRange(
+        raw.created_at ?? raw.createdAt ?? row.createdAt ?? meta.date,
+        filterValues
+      )
+    ) {
+      return false;
     }
 
     return true;

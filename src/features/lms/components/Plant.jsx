@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import PlantApi from "../services/PlantApi";
 import DepartmentApi from "../services/DepartmentApi";
+import { extractHierarchyArray } from "../../../utils/hierarchyCascade";
 
 import { useNavigate } from "react-router-dom";
 
@@ -29,11 +30,7 @@ const normalizeDepartment = (department) => ({
 });
 
 // The list endpoints return a JSON array, but tolerate wrapped shapes too.
-const getList = (data) => {
-  if (Array.isArray(data)) return data;
-  const nested = data?.data ?? data?.items ?? data?.results;
-  return Array.isArray(nested) ? nested : [];
-};
+const getList = (data) => extractHierarchyArray(data);
 
 export default function Plant() {
   const navigate = useNavigate();

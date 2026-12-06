@@ -1,5 +1,11 @@
-import { unique } from "./operatorUtils";
-import { SEED_EMPLOYEES, USER_COLUMNS } from "./userSchema";
+import { formatDate, unique } from "./operatorUtils";
+import { SEED_EMPLOYEES, USER_COLUMNS, USER_DATE_KEYS } from "./userSchema";
+import {
+  hasHierarchySelection,
+  findMatchingHierarchyOption,
+  matchesHierarchyFilterValue,
+} from "@/utils/hierarchyCascade";
+import { matchesDateFilterRange } from "@/utils/dateFilterUtils";
 
 export { createId } from "./operatorUtils";
 
@@ -102,10 +108,16 @@ export const filterUsers = (
   users,
   {
     search = "",
+    plant = "",
+    plantName = "",
     department = "",
+    departmentName = "",
     subDepartment = "",
+    subDepartmentName = "",
     line = "",
+    lineName = "",
     machine = "",
+    machineName = "",
     shift = "",
     startDate = "",
     endDate = "",
@@ -115,8 +127,7 @@ export const filterUsers = (
   } = {},
 ) => {
   const query = search.toLowerCase();
-  const effectiveStart = startDate || fromDate || (date && date.includes(" to ") ? date.split(" to ")[0] : date);
-  const effectiveEnd = endDate || toDate || (date && date.includes(" to ") ? date.split(" to ")[1] : date);
+  const dateFilter = { startDate, endDate, fromDate, toDate, date };
 
   return users.filter((user) => {
     const isInactive = isUserInactive(user);
@@ -130,44 +141,44 @@ export const filterUsers = (
       .toLowerCase();
 
     const matchesText = !query || text.includes(query);
-    const matchesDepartment =
-      !department ||
-      user.department === department ||
-      user.departmentName === department ||
-      String(user.departmentId) === String(department);
-    const matchesSubDepartment =
-      !subDepartment ||
-      user.subDepartment === subDepartment ||
-      user.subDepartmentName === subDepartment ||
-      String(user.subDepartmentId) === String(subDepartment);
-    const matchesLine =
-      !line ||
-      user.line === line ||
-      user.lineName === line ||
-      String(user.lineId) === String(line);
-    const matchesMachine =
-      !machine ||
-      user.machine === machine ||
-      user.machineName === machine ||
-      String(user.machineId) === String(machine);
+    const matchesPlant = matchesHierarchyFilterValue(
+      [user.plantLocation, user.plantName, user.plant, user.plantId],
+      plant,
+      plantName,
+    );
+    const matchesDepartment = matchesHierarchyFilterValue(
+      [user.department, user.departmentName, user.departmentId],
+      department,
+      departmentName,
+    );
+    const matchesSubDepartment = matchesHierarchyFilterValue(
+      [user.subDepartment, user.subDepartmentName, user.subDepartmentId],
+      subDepartment,
+      subDepartmentName,
+    );
+    const matchesLine = matchesHierarchyFilterValue(
+      [user.line, user.lineName, user.lineId],
+      line,
+      lineName,
+    );
+    const matchesMachine = matchesHierarchyFilterValue(
+      [user.machine, user.machineName, user.machineId],
+      machine,
+      machineName,
+    );
     const matchesShift =
       !shift ||
       user.shift === shift ||
       normalizeShiftValue(user.shift) === normalizeShiftValue(shift);
 
-    let matchesDate = true;
-    if (effectiveStart || effectiveEnd) {
-      const userDateStr = toDateInputValue(
-        user.joiningDate || user.dateOfJoin || user.date || user.createdAt
-      );
-      if (userDateStr) {
-        if (effectiveStart && userDateStr < effectiveStart) matchesDate = false;
-        if (effectiveEnd && userDateStr > effectiveEnd) matchesDate = false;
-      }
-    }
+    const matchesDate = matchesDateFilterRange(
+      user.joiningDate || user.dateOfJoin || user.date || user.createdAt,
+      dateFilter,
+    );
 
     return (
       matchesText &&
+      matchesPlant &&
       matchesDepartment &&
       matchesSubDepartment &&
       matchesLine &&
@@ -296,11 +307,11 @@ export const saveUserLocalOverride = (user) => {
 };
 
 export const applyUserLocalOverrides = (usersList = []) => {
-  if (!Array.isArray(usersList) || usersList.length === 0) return usersList;
+  if (!Array.isArray(usersList)) return usersList;
   const overrides = getUserLocalOverrides();
   if (!overrides || Object.keys(overrides).length === 0) return usersList;
 
-  return usersList.map((user) => {
+  const updatedList = usersList.map((user) => {
     const uId = user.id != null ? String(user.id) : "";
     const uPayCode = user.payCode ? String(user.payCode).trim() : "";
     const uEmail = user.email ? String(user.email).trim().toLowerCase() : "";
@@ -321,6 +332,35 @@ export const applyUserLocalOverrides = (usersList = []) => {
       sno: user.sno || override.sno,
     };
   });
+
+  const seenIds = new Set(
+    updatedList.map((u) => (u?.id != null ? String(u.id) : "")).filter(Boolean),
+  );
+  const seenPayCodes = new Set(
+    updatedList
+      .map((u) => (u?.payCode ? String(u.payCode).trim().toLowerCase() : ""))
+      .filter(Boolean),
+  );
+
+  const appendedLocalUsers = [];
+  Object.values(overrides).forEach((entry) => {
+    if (!entry || typeof entry !== "object" || !entry._localAdded) return;
+    const eId = entry.id != null ? String(entry.id) : "";
+    const ePayCode = entry.payCode ? String(entry.payCode).trim().toLowerCase() : "";
+    if ((eId && seenIds.has(eId)) || (ePayCode && seenPayCodes.has(ePayCode))) {
+      return;
+    }
+    if (eId) seenIds.add(eId);
+    if (ePayCode) seenPayCodes.add(ePayCode);
+    appendedLocalUsers.push({
+      ...entry,
+      sno: updatedList.length + appendedLocalUsers.length + 1,
+    });
+  });
+
+  return appendedLocalUsers.length > 0
+    ? [...appendedLocalUsers, ...updatedList]
+    : updatedList;
 };
 
 export const applyRoleDesignationOverrides = (usersList = []) => {
@@ -359,4 +399,99 @@ export const applyRoleDesignationOverrides = (usersList = []) => {
       ...(newRoleName ? { role: newRoleName, roleName: newRoleName } : {}),
     };
   });
+};
+
+/**
+ * Formats a list of user rows into flat spreadsheet-ready objects using all Users table columns.
+ */
+export const buildUsersExportRows = (rows = [], columns = USER_COLUMNS) => {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+
+  const tableColumns = [
+    { label: "SNo", key: "sno" },
+    { label: "Status", key: "status" },
+    ...columns.filter((col) => col.key !== "sno" && col.key !== "status"),
+  ];
+
+  return rows.map((user, index) => {
+    const rowObj = {};
+    for (const column of tableColumns) {
+      if (column.key === "sno") {
+        rowObj[column.label] = index + 1;
+      } else if (column.key === "status") {
+        rowObj[column.label] = getUserDisplayStatus(user);
+      } else if (USER_DATE_KEYS.includes(column.key)) {
+        const rawVal = user?.[column.key];
+        const formatted = rawVal ? formatDate(rawVal) : "";
+        rowObj[column.label] = formatted === "-" ? "" : formatted;
+      } else {
+        const rawVal = user?.[column.key];
+        rowObj[column.label] =
+          rawVal !== null && rawVal !== undefined ? String(rawVal) : "";
+      }
+    }
+    if (user?.role && !rowObj.Role) {
+      rowObj.Role = String(user.role);
+    }
+    return rowObj;
+  });
+};
+
+export const formatExportFilename = (prefix = "users_list", date = new Date()) => {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  return `${prefix}_${yyyy}-${mm}-${dd}.xlsx`;
+};
+
+/**
+ * Validates strict top-to-bottom user hierarchy before Add/Edit submission:
+ * Plant > Department > Sub-Department > Line > Machine.
+ * Returns an error message string if invalid, or "" when valid.
+ */
+export const validateUserHierarchySubmission = (
+  form = {},
+  { modalDepartmentOptions = [], modalLoadingDepts = false } = {},
+) => {
+  const hasPlant =
+    hasHierarchySelection(form.plantId) ||
+    hasHierarchySelection(form.plantLocation);
+  const hasDept =
+    hasHierarchySelection(form.department) ||
+    hasHierarchySelection(form.departmentId);
+  const hasSubDept =
+    hasHierarchySelection(form.subDepartment) ||
+    hasHierarchySelection(form.subDepartmentId);
+  const hasLine =
+    hasHierarchySelection(form.line) || hasHierarchySelection(form.lineId);
+  const hasMachine =
+    hasHierarchySelection(form.machine) ||
+    hasHierarchySelection(form.machineId);
+
+  if (hasDept && !hasPlant) {
+    return "Please select a Plant before assigning a Department.";
+  }
+
+  if (hasDept && hasPlant && !modalLoadingDepts) {
+    const matchedDept = findMatchingHierarchyOption(
+      form.departmentId,
+      form.department,
+      modalDepartmentOptions,
+    );
+    if (!matchedDept) {
+      return "Selected Department does not belong to the chosen Plant. Please select a valid Department.";
+    }
+  }
+
+  if (hasSubDept && !hasDept) {
+    return "Please select a Department before assigning a Sub-Department.";
+  }
+  if (hasLine && !hasSubDept) {
+    return "Please select a Sub-Department before assigning a Line.";
+  }
+  if (hasMachine && !hasLine) {
+    return "Please select a Line before assigning a Machine.";
+  }
+
+  return "";
 };

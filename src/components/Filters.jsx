@@ -1,26 +1,46 @@
-import React, { useState, useEffect, useRef } from 'react'
-import {
-  Filter,
-  RotateCcw,
-  Loader2,
-  Calendar,
-  ChevronLeft,
-  ChevronRight,
-  X,
-  Check,
-} from 'lucide-react'
+import React, { useState, useEffect, useRef, useId } from 'react'
+import { Filter, RotateCcw, Loader2 } from 'lucide-react'
 import PlantApi from '@/features/lms/services/PlantApi'
 import DepartmentApi from '@/features/lms/services/DepartmentApi'
 import SubDepartmentApi from '@/features/lms/services/SubDepartmentApi'
 import LinesApi from '@/features/lms/services/LinesApi'
 import MachinesApi from '@/features/lms/services/MachinesApi'
+import {
+  hasHierarchySelection,
+  normalizeHierarchyOptions,
+  findMatchingHierarchyOption,
+  filterDepartmentsForPlant,
+  filterSubDepartmentsForDepartment,
+  filterLinesForSubDepartment,
+  filterMachinesForLine,
+} from '@/utils/hierarchyCascade'
+import {
+  extractDateFilterBounds,
+  reconcileDateRangeSelection,
+} from '@/utils/dateFilterUtils'
+
+const PLANT_NAME_KEYS = [
+  'plantLocation',
+  'plant_location',
+  'plantName',
+  'plant_name',
+  'name',
+  'label',
+  'location',
+  'title',
+]
 
 const DEFAULT_FILTERS = {
   plant: '',
+  plantName: '',
   department: '',
+  departmentName: '',
   subDepartment: '',
+  subDepartmentName: '',
   line: '',
+  lineName: '',
   machine: '',
+  machineName: '',
   shift: '',
   date: '',
   startDate: '',
@@ -35,105 +55,6 @@ const DEFAULT_SHIFTS = [
   { id: 'Shift C', name: 'Shift C' },
   { id: 'General', name: 'General Shift' },
 ]
-
-const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-]
-
-const DAYS_OF_WEEK = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
-
-const formatDateISO = (d) => {
-  if (!d || Number.isNaN(d.getTime())) return ''
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-const parseDateISO = (str) => {
-  if (!str || typeof str !== 'string') return null
-  const match = str.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (!match) return null
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-}
-
-// Normalizes API responses (arrays or wrapped { data / items / results }) into { id, name, ...raw }
-const normalizeList = (data, nameKeys = ['name']) => {
-  const list = Array.isArray(data)
-    ? data
-    : Array.isArray(data?.data)
-      ? data.data
-      : Array.isArray(data?.items)
-        ? data.items
-        : Array.isArray(data?.results)
-          ? data.results
-          : []
-
-  return list
-    .map((item) => {
-      if (!item) return null
-      if (typeof item === 'string') {
-        const trimmed = item.trim()
-        return trimmed ? { id: trimmed, name: trimmed, raw: item } : null
-      }
-      const id =
-        item.id ??
-        item.plantId ??
-        item.departmentId ??
-        item.subDepartmentId ??
-        item.lineId ??
-        item.machineId ??
-        item._id
-
-      let name = ''
-      for (const k of nameKeys) {
-        if (item[k]) {
-          name = String(item[k]).trim()
-          break
-        }
-      }
-      if (!name && id != null) name = `ID #${id}`
-      if (!name) return null
-
-      return {
-        id: id ?? name,
-        name,
-        raw: item,
-      }
-    })
-    .filter(Boolean)
-}
-
-// Helper to resolve the correct select value matching option ID or Name
-const getActiveSelectValue = (currentVal, options) => {
-  if (!currentVal && currentVal !== 0) return ''
-  if (!Array.isArray(options) || options.length === 0) return currentVal
-  const match = options.find((opt) => {
-    if (typeof opt === 'string') return opt === currentVal
-    return (
-      String(opt?.id) === String(currentVal) ||
-      opt?.name === currentVal ||
-      opt?.value === currentVal
-    )
-  })
-  if (match) {
-    return typeof match === 'string'
-      ? match
-      : match?.id ?? match?.value ?? match?.name ?? currentVal
-  }
-  return currentVal
-}
 
 const EMPTY_OPTIONS = Object.freeze([])
 
@@ -168,28 +89,6 @@ export default function Filters({
   const [lines, setLines] = useState([])
   const [machines, setMachines] = useState([])
 
-  // Keep latest state in refs so dependent effects don't re-trigger when lists update
-  const plantsRef = useRef(plants)
-  const departmentsRef = useRef(departments)
-  const subDepartmentsRef = useRef(subDepartments)
-  const linesRef = useRef(lines)
-
-  useEffect(() => {
-    plantsRef.current = plants
-  }, [plants])
-
-  useEffect(() => {
-    departmentsRef.current = departments
-  }, [departments])
-
-  useEffect(() => {
-    subDepartmentsRef.current = subDepartments
-  }, [subDepartments])
-
-  useEffect(() => {
-    linesRef.current = lines
-  }, [lines])
-
   // Stable boolean flags for whether custom options were provided by parent
   const hasCustomPlantOptions = Boolean(plantOptions && plantOptions.length > 0)
   const hasCustomDeptOptions = Boolean(
@@ -202,6 +101,32 @@ export default function Filters({
   const hasCustomMachineOptions = Boolean(
     machineOptions && machineOptions.length > 0
   )
+
+  // Keep latest state in refs so dependent effects don't re-trigger when lists update
+  const plantsRef = useRef(plants)
+  const departmentsRef = useRef(departments)
+  const subDepartmentsRef = useRef(subDepartments)
+  const linesRef = useRef(lines)
+
+  useEffect(() => {
+    plantsRef.current = hasCustomPlantOptions
+      ? normalizeHierarchyOptions(plantOptions, PLANT_NAME_KEYS)
+      : plants
+  }, [plants, plantOptions, hasCustomPlantOptions])
+
+  useEffect(() => {
+    departmentsRef.current = hasCustomDeptOptions ? departmentOptions : departments
+  }, [departments, departmentOptions, hasCustomDeptOptions])
+
+  useEffect(() => {
+    subDepartmentsRef.current = hasCustomSubDeptOptions
+      ? subDepartmentOptions
+      : subDepartments
+  }, [subDepartments, subDepartmentOptions, hasCustomSubDeptOptions])
+
+  useEffect(() => {
+    linesRef.current = hasCustomLineOptions ? lineOptions : lines
+  }, [lines, lineOptions, hasCustomLineOptions])
 
   // Loading states
   const [loading, setLoading] = useState({
@@ -221,164 +146,91 @@ export default function Filters({
     machine: null,
   })
 
-  // Resolve current active start and end dates from currentFilters
-  const startDate =
-    currentFilters.startDate ||
-    currentFilters.fromDate ||
-    (typeof currentFilters.date === 'string' &&
-    currentFilters.date.includes(' to ')
-      ? currentFilters.date.split(' to ')[0]
-      : currentFilters.date || '')
+  // Unique ID prefix for date inputs
+  const filterIdPrefix = useId()
 
-  const endDate =
-    currentFilters.endDate ||
-    currentFilters.toDate ||
-    (typeof currentFilters.date === 'string' &&
-    currentFilters.date.includes(' to ')
-      ? currentFilters.date.split(' to ')[1]
-      : '')
+  // Resolve current active From Date and To Date from currentFilters
+  const { fromDate: startDate, toDate: endDate } =
+    extractDateFilterBounds(currentFilters)
 
-  // Date Range Popover & Selection States
-  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false)
-  const [draftStart, setDraftStart] = useState(startDate)
-  const [draftEnd, setDraftEnd] = useState(endDate)
-  const [activeRangeField, setActiveRangeField] = useState('from') // 'from' | 'to'
-  const [hoverDate, setHoverDate] = useState(null)
-  const datePickerRef = useRef(null)
+  const hasPlantSelected = hasHierarchySelection(currentFilters.plant)
+  const hasDepartmentSelected =
+    hasPlantSelected && hasHierarchySelection(currentFilters.department)
+  const hasSubDepartmentSelected =
+    hasDepartmentSelected && hasHierarchySelection(currentFilters.subDepartment)
+  const hasLineSelected =
+    hasSubDepartmentSelected && hasHierarchySelection(currentFilters.line)
 
-  // Calendar month navigation: defaults to startDate's month or current month
-  const [currentMonthDate, setCurrentMonthDate] = useState(() => {
-    const parsed = parseDateISO(startDate)
-    return parsed && !Number.isNaN(parsed.getTime()) ? parsed : new Date()
-  })
-
-  const handleToggleDatePicker = () => {
-    if (!isDatePickerOpen) {
-      setDraftStart(startDate)
-      setDraftEnd(endDate)
-      if (startDate) {
-        const parsed = parseDateISO(startDate)
-        if (parsed && !Number.isNaN(parsed.getTime())) {
-          setCurrentMonthDate(parsed)
-        }
-      }
+  // Helper to resolve the correct select value matching option ID or Name
+  const getActiveSelectValue = (currentVal, options) => {
+    if (!currentVal && currentVal !== 0) return ''
+    if (!Array.isArray(options) || options.length === 0) return currentVal
+    const match = options.find((opt) => {
+      if (typeof opt === 'string') return opt === currentVal
+      return (
+        String(opt?.id) === String(currentVal) ||
+        opt?.name === currentVal ||
+        opt?.value === currentVal
+      )
+    })
+    if (match) {
+      return typeof match === 'string'
+        ? match
+        : match?.id ?? match?.value ?? match?.name ?? currentVal
     }
-    setIsDatePickerOpen((prev) => !prev)
+    return currentVal
   }
 
-  // Click outside and ESC key listener to dismiss calendar popover
-  useEffect(() => {
-    if (!isDatePickerOpen) return
+  // Determine effective option lists with strict sequential parent->child filtering
+  const effectivePlantOptions = hasCustomPlantOptions
+    ? normalizeHierarchyOptions(plantOptions, PLANT_NAME_KEYS)
+    : plants
+  const effectiveDepartmentOptions = !hasPlantSelected
+    ? EMPTY_OPTIONS
+    : hasCustomDeptOptions
+      ? filterDepartmentsForPlant(
+          departmentOptions,
+          currentFilters.plant,
+          effectivePlantOptions,
+          { fromScopedEndpoint: false }
+        )
+      : departments
 
-    const handleOutsideClick = (event) => {
-      if (
-        datePickerRef.current &&
-        !datePickerRef.current.contains(event.target)
-      ) {
-        setIsDatePickerOpen(false)
-      }
-    }
+  const effectiveSubDepartmentOptions = !hasDepartmentSelected
+    ? EMPTY_OPTIONS
+    : hasCustomSubDeptOptions
+      ? filterSubDepartmentsForDepartment(
+          subDepartmentOptions,
+          currentFilters.department,
+          effectiveDepartmentOptions,
+          { fromScopedEndpoint: false }
+        )
+      : subDepartments
 
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setIsDatePickerOpen(false)
-      }
-    }
+  const effectiveLineOptions = !hasSubDepartmentSelected
+    ? EMPTY_OPTIONS
+    : hasCustomLineOptions
+      ? filterLinesForSubDepartment(
+          lineOptions,
+          currentFilters.subDepartment,
+          effectiveSubDepartmentOptions,
+          { fromScopedEndpoint: false }
+        )
+      : lines
 
-    document.addEventListener('mousedown', handleOutsideClick)
-    document.addEventListener('keydown', handleKeyDown)
-
-    return () => {
-      document.removeEventListener('mousedown', handleOutsideClick)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [isDatePickerOpen])
-
-  // Helper to resolve selected ID from current filter value and an options list
-  const resolveSelectedId = (value, list = []) => {
-    if (!value && value !== 0) return null
-    const found = (list || []).find(
-      (item) =>
-        String(item?.id) === String(value) ||
-        String(item?.name || '').toLowerCase() === String(value).toLowerCase()
-    )
-    return found?.id ?? value
-  }
-
-  // Determine effective option lists (props override dynamic if provided non-empty, with cascading filtering)
-  const effectivePlantOptions = hasCustomPlantOptions ? plantOptions : plants
-  const effectiveDepartmentOptions = hasCustomDeptOptions
-    ? currentFilters.plant
-      ? departmentOptions.filter((d) => {
-          const pId = resolveSelectedId(currentFilters.plant, effectivePlantOptions)
-          const itemPlantId = d?.plantId ?? d?.raw?.plantId
-          return !itemPlantId || String(itemPlantId) === String(pId)
-        })
-      : departmentOptions
-    : departments
-
-  const effectiveSubDepartmentOptions = hasCustomSubDeptOptions
-    ? currentFilters.department
-      ? subDepartmentOptions.filter((sd) => {
-          const dId = resolveSelectedId(
-            currentFilters.department,
-            effectiveDepartmentOptions
-          )
-          const itemDeptId = sd?.departmentId ?? sd?.raw?.departmentId
-          return !itemDeptId || String(itemDeptId) === String(dId)
-        })
-      : subDepartmentOptions
-    : subDepartments
-
-  const effectiveLineOptions = hasCustomLineOptions
-    ? currentFilters.subDepartment
-      ? lineOptions.filter((l) => {
-          const sdId = resolveSelectedId(
-            currentFilters.subDepartment,
-            effectiveSubDepartmentOptions
-          )
-          const itemSubDeptId = l?.subDepartmentId ?? l?.raw?.subDepartmentId
-          return !itemSubDeptId || String(itemSubDeptId) === String(sdId)
-        })
-      : currentFilters.department
-        ? lineOptions.filter((l) => {
-            const dId = resolveSelectedId(
-              currentFilters.department,
-              effectiveDepartmentOptions
-            )
-            const itemDeptId = l?.departmentId ?? l?.raw?.departmentId
-            return !itemDeptId || String(itemDeptId) === String(dId)
-          })
-        : lineOptions
-    : lines
-
-  const effectiveMachineOptions = hasCustomMachineOptions
-    ? currentFilters.line
-      ? machineOptions.filter((m) => {
-          const lId = resolveSelectedId(
-            currentFilters.line,
-            effectiveLineOptions
-          )
-          const itemLineId = m?.lineId ?? m?.raw?.lineId
-          return !itemLineId || String(itemLineId) === String(lId)
-        })
-      : currentFilters.subDepartment
-        ? machineOptions.filter((m) => {
-            const sdId = resolveSelectedId(
-              currentFilters.subDepartment,
-              effectiveSubDepartmentOptions
-            )
-            const itemSubDeptId = m?.subDepartmentId ?? m?.raw?.subDepartmentId
-            return !itemSubDeptId || String(itemSubDeptId) === String(sdId)
-          })
-        : machineOptions
-    : machines
+  const effectiveMachineOptions = !hasLineSelected
+    ? EMPTY_OPTIONS
+    : hasCustomMachineOptions
+      ? filterMachinesForLine(
+          machineOptions,
+          currentFilters.line,
+          effectiveLineOptions,
+          { fromScopedEndpoint: false }
+        )
+      : machines
 
   const effectiveShiftOptions =
     shiftOptions?.length > 0 ? shiftOptions : DEFAULT_SHIFTS
-
-  // Track initial department fetch to avoid redundant requests on mount
-  const hasLoadedAllDeptsRef = useRef(false)
 
   /* ===================== 1. FETCH PLANTS ===================== */
   useEffect(() => {
@@ -392,21 +244,14 @@ export default function Filters({
       setErrors((prev) => ({ ...prev, plant: null }))
       try {
         const res = await PlantApi.getPlants({ signal: controller.signal })
-        if (!isMounted) return
-        const normalized = normalizeList(res?.data ?? res, [
-          'plantLocation',
-          'plantName',
-          'name',
-          'plant_name',
-        ])
+        if (!isMounted || controller.signal.aborted) return
+        const normalized = normalizeHierarchyOptions(
+          res?.data ?? res,
+          PLANT_NAME_KEYS
+        )
         setPlants(normalized)
       } catch (err) {
-        if (
-          !isMounted ||
-          controller.signal.aborted ||
-          err?.name === 'CanceledError' ||
-          err?.code === 'ERR_CANCELED'
-        ) {
+        if (!isMounted || controller.signal.aborted) {
           return
         }
         console.error('Failed to load plants in Filters:', err)
@@ -426,12 +271,16 @@ export default function Filters({
     }
   }, [hasCustomPlantOptions])
 
-  /* ===================== 2. FETCH DEPARTMENTS (DEPENDENT ON PLANT) ===================== */
+  /* ===================== 2. FETCH DEPARTMENTS (STRICTLY DEPENDENT ON PLANT) ===================== */
   useEffect(() => {
     if (hasCustomDeptOptions) return
 
-    // If no plant is selected and all departments were already fetched once, skip redundant reload
-    if (!currentFilters.plant && hasLoadedAllDeptsRef.current) {
+    if (!hasHierarchySelection(currentFilters.plant)) {
+      Promise.resolve().then(() => {
+        setDepartments([])
+        setErrors((prev) => ({ ...prev, department: null }))
+        setLoading((prev) => ({ ...prev, department: false }))
+      })
       return
     }
 
@@ -442,41 +291,43 @@ export default function Filters({
       setLoading((prev) => ({ ...prev, department: true }))
       setErrors((prev) => ({ ...prev, department: null }))
       try {
-        let res
-        if (currentFilters.plant) {
-          const plantList = plantsRef.current || []
-          const plantObj = plantList.find(
-            (p) =>
-              String(p.id) === String(currentFilters.plant) ||
-              p.name === currentFilters.plant
-          )
-          const resolvedPlantId = plantObj ? plantObj.id : currentFilters.plant
+        const plantList = plantsRef.current || []
+        const matchedPlant = findMatchingHierarchyOption(
+          currentFilters.plant,
+          currentFilters.plant,
+          plantList
+        )
+        const resolvedPlantId = matchedPlant ? matchedPlant.id : currentFilters.plant
 
-          try {
-            res = await PlantApi.getDepartmentsByPlant(resolvedPlantId, {
-              signal: controller.signal,
-            })
-          } catch {
-            if (controller.signal.aborted) return
-            // Fallback to all departments if plant-specific endpoint fails
-            res = await DepartmentApi.getDepartments({
-              signal: controller.signal,
-            })
-          }
-        } else {
+        let res
+        let fromScopedEndpoint = false
+        try {
+          res = await PlantApi.getDepartmentsByPlant(resolvedPlantId, {
+            signal: controller.signal,
+          })
+          fromScopedEndpoint = true
+        } catch {
+          if (controller.signal.aborted) return
+          // Fallback to all departments filtered strictly by Plant if plant-specific endpoint fails
           res = await DepartmentApi.getDepartments({
             signal: controller.signal,
           })
-          hasLoadedAllDeptsRef.current = true
+          fromScopedEndpoint = false
         }
 
         if (!isMounted) return
-        const normalized = normalizeList(res?.data ?? res, [
+        const normalized = normalizeHierarchyOptions(res?.data ?? res, [
           'departmentName',
           'name',
           'department_name',
         ])
-        setDepartments(normalized)
+        const scoped = filterDepartmentsForPlant(
+          normalized,
+          resolvedPlantId,
+          plantList,
+          { fromScopedEndpoint }
+        )
+        setDepartments(scoped)
       } catch (err) {
         if (
           !isMounted ||
@@ -506,9 +357,21 @@ export default function Filters({
     }
   }, [currentFilters.plant, hasCustomDeptOptions])
 
-  /* ===================== 3. FETCH SUB-DEPARTMENTS (DEPENDENT ON PLANT / DEPARTMENT) ===================== */
+  /* ===================== 3. FETCH SUB-DEPARTMENTS (STRICTLY DEPENDENT ON DEPARTMENT) ===================== */
   useEffect(() => {
     if (hasCustomSubDeptOptions) {
+      return
+    }
+
+    if (
+      !hasHierarchySelection(currentFilters.plant) ||
+      !hasHierarchySelection(currentFilters.department)
+    ) {
+      Promise.resolve().then(() => {
+        setSubDepartments([])
+        setErrors((prev) => ({ ...prev, subDepartment: null }))
+        setLoading((prev) => ({ ...prev, subDepartment: false }))
+      })
       return
     }
 
@@ -519,41 +382,54 @@ export default function Filters({
       setLoading((prev) => ({ ...prev, subDepartment: true }))
       setErrors((prev) => ({ ...prev, subDepartment: null }))
       try {
+        const deptList =
+          departmentsRef.current?.length > 0
+            ? departmentsRef.current
+            : hasCustomDeptOptions
+              ? departmentOptions
+              : departments
+        const deptMatch = findMatchingHierarchyOption(
+          currentFilters.department,
+          currentFilters.departmentName,
+          deptList
+        )
+        const resolvedDeptId = deptMatch
+          ? deptMatch.id
+          : currentFilters.department
+
         let res
-        if (currentFilters.department) {
-          const deptList = departmentsRef.current || []
-          const deptObj = deptList.find(
-            (d) =>
-              String(d.id) === String(currentFilters.department) ||
-              d.name === currentFilters.department
-          )
-          const resolvedDeptId = deptObj ? deptObj.id : currentFilters.department
+        try {
           res = await SubDepartmentApi.getSubDepartmentsByDepartment(
             resolvedDeptId,
             { signal: controller.signal }
           )
-        } else {
-          const params = {}
-          if (currentFilters.plant) {
-            const plantObj = (plantsRef.current || []).find(
-              (p) =>
-                String(p.id) === String(currentFilters.plant) ||
-                p.name === currentFilters.plant
-            )
-            params.plantId = plantObj ? plantObj.id : currentFilters.plant
+        } catch (primaryErr) {
+          if (
+            controller.signal.aborted ||
+            primaryErr?.name === 'CanceledError' ||
+            primaryErr?.code === 'ERR_CANCELED'
+          ) {
+            return
           }
-          res = await SubDepartmentApi.getSubDepartments(params, {
-            signal: controller.signal,
-          })
+          res = await SubDepartmentApi.getSubDepartments(
+            { departmentId: resolvedDeptId },
+            { signal: controller.signal }
+          )
         }
 
         if (!isMounted) return
-        const normalized = normalizeList(res?.data ?? res, [
+        const normalized = normalizeHierarchyOptions(res?.data ?? res, [
           'subDepartmentName',
           'name',
           'sub_department_name',
         ])
-        setSubDepartments(normalized)
+        const scoped = filterSubDepartmentsForDepartment(
+          normalized,
+          resolvedDeptId,
+          deptList,
+          { fromScopedEndpoint: true }
+        )
+        setSubDepartments(scoped)
       } catch (err) {
         if (
           !isMounted ||
@@ -581,11 +457,31 @@ export default function Filters({
       isMounted = false
       controller.abort()
     }
-  }, [currentFilters.plant, currentFilters.department, hasCustomSubDeptOptions])
+  }, [
+    currentFilters.plant,
+    currentFilters.department,
+    currentFilters.departmentName,
+    departments,
+    departmentOptions,
+    hasCustomDeptOptions,
+    hasCustomSubDeptOptions,
+  ])
 
-  /* ===================== 4. FETCH LINES (DEPENDENT ON PLANT / DEPARTMENT / SUB-DEPARTMENT) ===================== */
+  /* ===================== 4. FETCH LINES (STRICTLY DEPENDENT ON SUB-DEPARTMENT) ===================== */
   useEffect(() => {
     if (hasCustomLineOptions) {
+      return
+    }
+
+    if (
+      !hasHierarchySelection(currentFilters.department) ||
+      !hasHierarchySelection(currentFilters.subDepartment)
+    ) {
+      Promise.resolve().then(() => {
+        setLines([])
+        setErrors((prev) => ({ ...prev, line: null }))
+        setLoading((prev) => ({ ...prev, line: false }))
+      })
       return
     }
 
@@ -596,51 +492,60 @@ export default function Filters({
       setLoading((prev) => ({ ...prev, line: true }))
       setErrors((prev) => ({ ...prev, line: null }))
       try {
-        let res
-        if (currentFilters.subDepartment) {
-          const subDeptList = subDepartmentsRef.current || []
-          const subDeptObj = subDeptList.find(
-            (s) =>
-              String(s.id) === String(currentFilters.subDepartment) ||
-              s.name === currentFilters.subDepartment
-          )
-          const resolvedSubDeptId = subDeptObj
-            ? subDeptObj.id
-            : currentFilters.subDepartment
+        const subDeptList =
+          subDepartmentsRef.current?.length > 0
+            ? subDepartmentsRef.current
+            : subDepartments
+        const subDeptMatch = findMatchingHierarchyOption(
+          currentFilters.subDepartment,
+          currentFilters.subDepartmentName,
+          subDeptList
+        )
+        const resolvedSubDeptId = subDeptMatch
+          ? subDeptMatch.id
+          : currentFilters.subDepartment
 
-          res = await LinesApi.getLinesBySubDepartment(resolvedSubDeptId, {
+        let normalized = []
+        try {
+          const res = await LinesApi.getLinesBySubDepartment(resolvedSubDeptId, {
             signal: controller.signal,
           })
-        } else {
-          const params = {}
-          if (currentFilters.plant) {
-            const plantObj = (plantsRef.current || []).find(
-              (p) =>
-                String(p.id) === String(currentFilters.plant) ||
-                p.name === currentFilters.plant
-            )
-            params.plantId = plantObj ? plantObj.id : currentFilters.plant
+          if (!isMounted) return
+          normalized = normalizeHierarchyOptions(res?.data ?? res, [
+            'lineName',
+            'name',
+            'line_name',
+          ])
+        } catch (primaryErr) {
+          if (
+            !isMounted ||
+            controller.signal.aborted ||
+            primaryErr?.name === 'CanceledError' ||
+            primaryErr?.code === 'ERR_CANCELED'
+          ) {
+            return
           }
-          if (currentFilters.department) {
-            const deptObj = (departmentsRef.current || []).find(
-              (d) =>
-                String(d.id) === String(currentFilters.department) ||
-                d.name === currentFilters.department
-            )
-            params.departmentId = deptObj ? deptObj.id : currentFilters.department
-          }
-          res = await LinesApi.getLines(params, {
-            signal: controller.signal,
-          })
         }
 
-        if (!isMounted) return
-        const normalized = normalizeList(res?.data ?? res, [
-          'lineName',
-          'name',
-          'line_name',
-        ])
-        setLines(normalized)
+        if (normalized.length === 0 && isMounted && !controller.signal.aborted) {
+          const altRes = await SubDepartmentApi.getLinesBySubDepartment(
+            resolvedSubDeptId,
+            { signal: controller.signal }
+          )
+          if (!isMounted) return
+          normalized = normalizeHierarchyOptions(altRes?.data ?? altRes, [
+            'lineName',
+            'name',
+            'line_name',
+          ])
+        }
+        const scoped = filterLinesForSubDepartment(
+          normalized,
+          resolvedSubDeptId,
+          subDeptList,
+          { fromScopedEndpoint: true }
+        )
+        setLines(scoped)
       } catch (err) {
         if (
           !isMounted ||
@@ -666,15 +571,29 @@ export default function Filters({
       controller.abort()
     }
   }, [
-    currentFilters.plant,
     currentFilters.department,
     currentFilters.subDepartment,
+    currentFilters.subDepartmentName,
+    subDepartments,
     hasCustomLineOptions,
   ])
 
-  /* ===================== 5. FETCH MACHINES (DEPENDENT ON PLANT / DEPT / SUB-DEPT / LINE) ===================== */
+  /* ===================== 5. FETCH MACHINES (STRICTLY DEPENDENT ON LINE) ===================== */
   useEffect(() => {
     if (hasCustomMachineOptions) {
+      return
+    }
+
+    if (
+      !hasHierarchySelection(currentFilters.department) ||
+      !hasHierarchySelection(currentFilters.subDepartment) ||
+      !hasHierarchySelection(currentFilters.line)
+    ) {
+      Promise.resolve().then(() => {
+        setMachines([])
+        setErrors((prev) => ({ ...prev, machine: null }))
+        setLoading((prev) => ({ ...prev, machine: false }))
+      })
       return
     }
 
@@ -685,59 +604,55 @@ export default function Filters({
       setLoading((prev) => ({ ...prev, machine: true }))
       setErrors((prev) => ({ ...prev, machine: null }))
       try {
-        let res
-        if (currentFilters.line) {
-          const lineList = linesRef.current || []
-          const lineObj = lineList.find(
-            (l) =>
-              String(l.id) === String(currentFilters.line) ||
-              l.name === currentFilters.line
-          )
-          const resolvedLineId = lineObj ? lineObj.id : currentFilters.line
+        const lineList =
+          linesRef.current?.length > 0 ? linesRef.current : lines
+        const lineMatch = findMatchingHierarchyOption(
+          currentFilters.line,
+          currentFilters.lineName,
+          lineList
+        )
+        const resolvedLineId = lineMatch ? lineMatch.id : currentFilters.line
 
-          res = await MachinesApi.getMachinesByLine(resolvedLineId, {
+        let normalized = []
+        try {
+          const res = await MachinesApi.getMachinesByLine(resolvedLineId, {
             signal: controller.signal,
           })
-        } else {
-          const params = {}
-          if (currentFilters.plant) {
-            const plantObj = (plantsRef.current || []).find(
-              (p) =>
-                String(p.id) === String(currentFilters.plant) ||
-                p.name === currentFilters.plant
-            )
-            params.plantId = plantObj ? plantObj.id : currentFilters.plant
+          if (!isMounted) return
+          normalized = normalizeHierarchyOptions(res?.data ?? res, [
+            'machineName',
+            'name',
+            'machine_name',
+          ])
+        } catch (primaryErr) {
+          if (
+            !isMounted ||
+            controller.signal.aborted ||
+            primaryErr?.name === 'CanceledError' ||
+            primaryErr?.code === 'ERR_CANCELED'
+          ) {
+            return
           }
-          if (currentFilters.department) {
-            const deptObj = (departmentsRef.current || []).find(
-              (d) =>
-                String(d.id) === String(currentFilters.department) ||
-                d.name === currentFilters.department
-            )
-            params.departmentId = deptObj ? deptObj.id : currentFilters.department
-          }
-          if (currentFilters.subDepartment) {
-            const subDeptObj = (subDepartmentsRef.current || []).find(
-              (s) =>
-                String(s.id) === String(currentFilters.subDepartment) ||
-                s.name === currentFilters.subDepartment
-            )
-            params.subDepartmentId = subDeptObj
-              ? subDeptObj.id
-              : currentFilters.subDepartment
-          }
-          res = await MachinesApi.getMachines(params, {
-            signal: controller.signal,
-          })
         }
 
-        if (!isMounted) return
-        const normalized = normalizeList(res?.data ?? res, [
-          'machineName',
-          'name',
-          'machine_name',
-        ])
-        setMachines(normalized)
+        if (normalized.length === 0 && isMounted && !controller.signal.aborted) {
+          const altRes = await LinesApi.getMachinesByLine(resolvedLineId, {
+            signal: controller.signal,
+          })
+          if (!isMounted) return
+          normalized = normalizeHierarchyOptions(altRes?.data ?? altRes, [
+            'machineName',
+            'name',
+            'machine_name',
+          ])
+        }
+        const scoped = filterMachinesForLine(
+          normalized,
+          resolvedLineId,
+          lineList,
+          { fromScopedEndpoint: true }
+        )
+        setMachines(scoped)
       } catch (err) {
         if (
           !isMounted ||
@@ -763,50 +678,100 @@ export default function Filters({
       controller.abort()
     }
   }, [
-    currentFilters.plant,
     currentFilters.department,
     currentFilters.subDepartment,
     currentFilters.line,
+    currentFilters.lineName,
+    lines,
     hasCustomMachineOptions,
   ])
 
   /* ===================== CASCADING CHANGE HANDLER ===================== */
   const handleFieldChange = (key, value) => {
-    // Determine child fields to reset upon selecting a parent filter
+    // Resolve human-readable label for client-side table filters alongside option ID
+    let labelFields = {}
+    if (key === 'plant') {
+      const match = findMatchingHierarchyOption(
+        value,
+        value,
+        effectivePlantOptions
+      )
+      labelFields = { plantName: value ? match?.name || '' : '' }
+    } else if (key === 'department') {
+      const match = findMatchingHierarchyOption(
+        value,
+        value,
+        effectiveDepartmentOptions
+      )
+      labelFields = { departmentName: value ? match?.name || '' : '' }
+    } else if (key === 'subDepartment') {
+      const match = findMatchingHierarchyOption(
+        value,
+        value,
+        effectiveSubDepartmentOptions
+      )
+      labelFields = { subDepartmentName: value ? match?.name || '' : '' }
+    } else if (key === 'line') {
+      const match = findMatchingHierarchyOption(value, value, effectiveLineOptions)
+      labelFields = { lineName: value ? match?.name || '' : '' }
+    } else if (key === 'machine') {
+      const match = findMatchingHierarchyOption(
+        value,
+        value,
+        effectiveMachineOptions
+      )
+      labelFields = { machineName: value ? match?.name || '' : '' }
+    }
+
+    // Determine child fields to reset upon changing or clearing a parent filter
     let clearedFields = {}
     if (key === 'plant') {
       clearedFields = {
         department: '',
+        departmentName: '',
         subDepartment: '',
+        subDepartmentName: '',
         line: '',
+        lineName: '',
         machine: '',
+        machineName: '',
       }
     } else if (key === 'department') {
       clearedFields = {
         subDepartment: '',
+        subDepartmentName: '',
         line: '',
+        lineName: '',
         machine: '',
+        machineName: '',
       }
     } else if (key === 'subDepartment') {
       clearedFields = {
         line: '',
+        lineName: '',
         machine: '',
+        machineName: '',
       }
     } else if (key === 'line') {
       clearedFields = {
         machine: '',
+        machineName: '',
       }
     }
 
     const updatedFilters = {
       ...currentFilters,
       [key]: value,
+      ...labelFields,
       ...clearedFields,
     }
 
     // 1. Dashboard callback: onFilterChange(key, value)
     if (onFilterChange) {
       onFilterChange(key, value)
+      Object.entries(labelFields).forEach(([labelKey, labelVal]) => {
+        onFilterChange(labelKey, labelVal)
+      })
       Object.entries(clearedFields).forEach(([clearedKey, clearedVal]) => {
         onFilterChange(clearedKey, clearedVal)
       })
@@ -823,28 +788,26 @@ export default function Filters({
     }
   }
 
-  /* ===================== DATE RANGE PICKER HANDLERS ===================== */
-  const emitDateRangeChange = (newStart, newEnd) => {
-    const formattedRange =
-      newStart && newEnd
-        ? `${newStart} to ${newEnd}`
-        : newStart || ''
+  /* ===================== SEPARATE FROM / TO DATE HANDLERS ===================== */
+  const handleDateInputChange = (changedField, rawValue) => {
+    const reconciled = reconcileDateRangeSelection(
+      changedField,
+      rawValue,
+      startDate,
+      endDate
+    )
 
     if (onFilterChange) {
-      onFilterChange('startDate', newStart)
-      onFilterChange('endDate', newEnd)
-      onFilterChange('fromDate', newStart)
-      onFilterChange('toDate', newEnd)
-      onFilterChange('date', formattedRange)
+      onFilterChange('fromDate', reconciled.fromDate)
+      onFilterChange('toDate', reconciled.toDate)
+      onFilterChange('startDate', reconciled.startDate)
+      onFilterChange('endDate', reconciled.endDate)
+      onFilterChange('date', reconciled.date)
     }
 
     const updated = {
       ...currentFilters,
-      startDate: newStart,
-      endDate: newEnd,
-      fromDate: newStart,
-      toDate: newEnd,
-      date: formattedRange,
+      ...reconciled,
     }
 
     if (onChange) {
@@ -854,238 +817,6 @@ export default function Filters({
     if (!propFilters) {
       setInternalFilters(updated)
     }
-  }
-
-  const handleClearDateRange = () => {
-    setDraftStart('')
-    setDraftEnd('')
-    emitDateRangeChange('', '')
-    setIsDatePickerOpen(false)
-  }
-
-  const handleApplyDateRange = () => {
-    let finalStart = draftStart
-    let finalEnd = draftEnd
-
-    // If only one date is picked, fill both or handle gracefully
-    if (finalStart && !finalEnd) {
-      finalEnd = finalStart
-    } else if (!finalStart && finalEnd) {
-      finalStart = finalEnd
-    }
-
-    // Requirement 5: Do not allow To Date to be earlier than From Date
-    if (finalStart && finalEnd && finalEnd < finalStart) {
-      finalEnd = finalStart
-    }
-
-    setDraftStart(finalStart)
-    setDraftEnd(finalEnd)
-    emitDateRangeChange(finalStart, finalEnd)
-    setIsDatePickerOpen(false)
-  }
-
-  const handleDaySelect = (dayStr) => {
-    if (activeRangeField === 'from') {
-      setDraftStart(dayStr)
-      // Requirement 6: If From Date changes to a date later than selected To Date, handle To Date appropriately
-      if (draftEnd && dayStr > draftEnd) {
-        setDraftEnd(dayStr)
-      }
-      setActiveRangeField('to')
-    } else {
-      // activeRangeField === 'to'
-      // Requirement 5: Do not allow To Date to be earlier than From Date
-      if (!draftStart || dayStr < draftStart) {
-        setDraftStart(dayStr)
-        setActiveRangeField('to')
-      } else {
-        setDraftEnd(dayStr)
-        setActiveRangeField('from')
-      }
-    }
-  }
-
-  const applyPreset = (presetType) => {
-    const today = new Date()
-    let startD = new Date()
-    let endD = new Date()
-
-    if (presetType === 'today') {
-      startD = today
-      endD = today
-    } else if (presetType === 'last7') {
-      startD = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6)
-      endD = today
-    } else if (presetType === 'thisMonth') {
-      startD = new Date(today.getFullYear(), today.getMonth(), 1)
-      endD = new Date(today.getFullYear(), today.getMonth() + 1, 0)
-    } else if (presetType === 'last30') {
-      startD = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29)
-      endD = today
-    }
-
-    const newStart = formatDateISO(startD)
-    const newEnd = formatDateISO(endD)
-
-    setDraftStart(newStart)
-    setDraftEnd(newEnd)
-    setCurrentMonthDate(startD)
-    emitDateRangeChange(newStart, newEnd)
-    setIsDatePickerOpen(false)
-  }
-
-  // Month calculations for side-by-side rendering
-  const leftYear = currentMonthDate.getFullYear()
-  const leftMonth = currentMonthDate.getMonth()
-  const rightMonthDate = new Date(leftYear, leftMonth + 1, 1)
-  const rightYear = rightMonthDate.getFullYear()
-  const rightMonth = rightMonthDate.getMonth()
-
-  const renderMonthCalendar = (year, month, isLeftCalendar) => {
-    const numDays = new Date(year, month + 1, 0).getDate()
-    const firstDayOfWeek = new Date(year, month, 1).getDay()
-    const todayStr = formatDateISO(new Date())
-
-    const days = []
-    for (let i = 0; i < firstDayOfWeek; i++) {
-      days.push(
-        <div
-          key={`blank-${year}-${month}-${i}`}
-          className="h-7 w-7 sm:h-8 sm:w-8"
-        />
-      )
-    }
-
-    for (let day = 1; day <= numDays; day++) {
-      const dayStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-
-      const isStart = draftStart === dayStr
-      const isEnd = draftEnd === dayStr
-      const isInRange =
-        draftStart && draftEnd && dayStr > draftStart && dayStr < draftEnd
-      const isHovered =
-        draftStart &&
-        !draftEnd &&
-        hoverDate &&
-        dayStr > draftStart &&
-        dayStr <= hoverDate
-      const isToday = dayStr === todayStr
-
-      let cellBg = ''
-      let cellText = 'text-slate-700 hover:bg-slate-100'
-      let rounded = 'rounded-md'
-
-      if (isStart && isEnd) {
-        cellBg = 'bg-[#0b295c] text-white font-bold'
-        cellText = 'text-white'
-        rounded = 'rounded-md'
-      } else if (isStart) {
-        cellBg = 'bg-[#0b295c] text-white font-bold'
-        cellText = 'text-white'
-        rounded = draftEnd ? 'rounded-l-md rounded-r-none' : 'rounded-md'
-      } else if (isEnd) {
-        cellBg = 'bg-[#0b295c] text-white font-bold'
-        cellText = 'text-white'
-        rounded = 'rounded-r-md rounded-l-none'
-      } else if (isInRange) {
-        cellBg = 'bg-[#e0f2fe]'
-        cellText = 'text-[#0284c7] font-semibold'
-        rounded = 'rounded-none'
-      } else if (isHovered) {
-        cellBg = 'bg-sky-50'
-        cellText = 'text-sky-700'
-        rounded = 'rounded-none'
-      }
-
-      days.push(
-        <button
-          key={dayStr}
-          type="button"
-          onClick={() => handleDaySelect(dayStr)}
-          onMouseEnter={() => {
-            if (draftStart && !draftEnd) {
-              setHoverDate(dayStr)
-            }
-          }}
-          className={`h-7 w-7 sm:h-8 sm:w-8 text-[11px] sm:text-xs flex items-center justify-center transition-all cursor-pointer select-none relative ${cellBg} ${cellText} ${rounded} ${
-            isToday && !isStart && !isEnd
-              ? 'font-bold underline decoration-sky-500 underline-offset-2'
-              : ''
-          }`}
-        >
-          {day}
-        </button>
-      )
-    }
-
-    return (
-      <div className="flex-1 min-w-[210px]">
-        {/* Month Header */}
-        <div className="flex items-center justify-between mb-2 px-1">
-          {isLeftCalendar ? (
-            <button
-              type="button"
-              onClick={() =>
-                setCurrentMonthDate(
-                  new Date(
-                    currentMonthDate.getFullYear(),
-                    currentMonthDate.getMonth() - 1,
-                    1
-                  )
-                )
-              }
-              className="p-1 rounded-md text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-              title="Previous Month"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-          ) : (
-            <div className="w-6" />
-          )}
-
-          <div className="text-xs font-bold text-slate-800">
-            {MONTH_NAMES[month]} {year}
-          </div>
-
-          {!isLeftCalendar ? (
-            <button
-              type="button"
-              onClick={() =>
-                setCurrentMonthDate(
-                  new Date(
-                    currentMonthDate.getFullYear(),
-                    currentMonthDate.getMonth() + 1,
-                    1
-                  )
-                )
-              }
-              className="p-1 rounded-md text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-              title="Next Month"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          ) : (
-            <div className="w-6" />
-          )}
-        </div>
-
-        {/* Days of week header */}
-        <div className="grid grid-cols-7 gap-0.5 text-center mb-1">
-          {DAYS_OF_WEEK.map((d) => (
-            <span
-              key={d}
-              className="text-[10px] font-semibold text-slate-400 py-0.5"
-            >
-              {d}
-            </span>
-          ))}
-        </div>
-
-        {/* Days Grid */}
-        <div className="grid grid-cols-7 gap-y-0.5 text-center">{days}</div>
-      </div>
-    )
   }
 
   /* ===================== UNIFIED RESET HANDLER ===================== */
@@ -1099,9 +830,7 @@ export default function Filters({
     }
 
     setInternalFilters(DEFAULT_FILTERS)
-    setDraftStart('')
-    setDraftEnd('')
-    setIsDatePickerOpen(false)
+    setDepartments([])
     setSubDepartments([])
     setLines([])
     setMachines([])
@@ -1128,10 +857,13 @@ export default function Filters({
     })
   }
 
-  // Determine disabled states for dependent dropdowns (only disabled while actively loading)
-  const isSubDeptDisabled = !hasCustomSubDeptOptions && loading.subDepartment
-  const isLineDisabled = !hasCustomLineOptions && loading.line
-  const isMachineDisabled = !hasCustomMachineOptions && loading.machine
+  // Strict sequential dependency disabled states:
+  // Department disabled until Plant selected; Sub-dept disabled until Department selected;
+  // Line disabled until Sub-dept selected; Machine disabled until Line selected
+  const isDepartmentDisabled = !hasPlantSelected
+  const isSubDeptDisabled = !hasDepartmentSelected
+  const isLineDisabled = !hasSubDepartmentSelected
+  const isMachineDisabled = !hasLineSelected
 
   return (
     <div className="bg-white rounded-lg border border-slate-200/90 shadow-xs p-3 sm:p-3.5 mb-4 select-none">
@@ -1152,7 +884,7 @@ export default function Filters({
         </button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2.5 items-end">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
         {/* 1. Plant */}
         <div className="min-w-0">
           <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1 tracking-tight truncate">
@@ -1181,7 +913,7 @@ export default function Filters({
           </select>
         </div>
 
-        {/* 2. Department (dependent on Plant, if applicable) */}
+        {/* 2. Department (strictly dependent on Plant) */}
         <div className="min-w-0">
           <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1 tracking-tight truncate">
             <span>Department</span>
@@ -1190,26 +922,32 @@ export default function Filters({
             )}
           </label>
           <select
-            value={getActiveSelectValue(
-              currentFilters.department,
-              effectiveDepartmentOptions
-            )}
+            value={
+              hasPlantSelected
+                ? getActiveSelectValue(
+                    currentFilters.department,
+                    effectiveDepartmentOptions
+                  )
+                : ''
+            }
             onChange={(e) => handleFieldChange('department', e.target.value)}
-            disabled={loading.department}
-            className="w-full text-xs bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-md py-1.5 px-2 text-slate-700 focus:bg-white focus:outline-hidden focus:ring-1.5 focus:ring-sky-500 transition-all cursor-pointer h-[32px] min-w-0 disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-100"
+            disabled={isDepartmentDisabled || loading.department}
+            className="w-full text-xs bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-md py-1.5 px-2 text-slate-700 focus:bg-white focus:outline-hidden focus:ring-1.5 focus:ring-sky-500 transition-all cursor-pointer h-[32px] min-w-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-100"
           >
             <option value="">
-              {loading.department
-                ? 'Loading Departments...'
-                : errors.department
-                  ? 'Failed to load departments'
-                  : 'All Departments'}
+              {!hasPlantSelected
+                ? 'Select Plant first'
+                : loading.department
+                  ? 'Loading Departments...'
+                  : errors.department
+                    ? 'Failed to load departments'
+                    : 'All Departments'}
             </option>
             {renderOptions(effectiveDepartmentOptions)}
           </select>
         </div>
 
-        {/* 3. Sub-department (dependent on Department) */}
+        {/* 3. Sub-department (strictly dependent on Department) */}
         <div className="min-w-0">
           <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1 tracking-tight truncate">
             <span>Sub-department</span>
@@ -1218,26 +956,32 @@ export default function Filters({
             )}
           </label>
           <select
-            value={getActiveSelectValue(
-              currentFilters.subDepartment,
-              effectiveSubDepartmentOptions
-            )}
+            value={
+              hasDepartmentSelected
+                ? getActiveSelectValue(
+                    currentFilters.subDepartment,
+                    effectiveSubDepartmentOptions
+                  )
+                : ''
+            }
             onChange={(e) => handleFieldChange('subDepartment', e.target.value)}
             disabled={isSubDeptDisabled}
             className="w-full text-xs bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-md py-1.5 px-2 text-slate-700 focus:bg-white focus:outline-hidden focus:ring-1.5 focus:ring-sky-500 transition-all cursor-pointer h-[32px] min-w-0 disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-100"
           >
             <option value="">
-              {loading.subDepartment
-                ? 'Loading Sub-depts...'
-                : errors.subDepartment
-                  ? 'Failed to load sub-depts'
-                  : 'All Sub-depts'}
+              {!hasDepartmentSelected
+                ? 'Select Department first'
+                : loading.subDepartment
+                  ? 'Loading Sub-depts...'
+                  : errors.subDepartment
+                    ? 'Failed to load sub-depts'
+                    : 'All Sub-depts'}
             </option>
             {renderOptions(effectiveSubDepartmentOptions)}
           </select>
         </div>
 
-        {/* 4. Line (dependent on Sub-department) */}
+        {/* 4. Line (strictly dependent on Sub-department) */}
         <div className="min-w-0">
           <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1 tracking-tight truncate">
             <span>Line</span>
@@ -1246,26 +990,32 @@ export default function Filters({
             )}
           </label>
           <select
-            value={getActiveSelectValue(
-              currentFilters.line,
-              effectiveLineOptions
-            )}
+            value={
+              hasSubDepartmentSelected
+                ? getActiveSelectValue(
+                    currentFilters.line,
+                    effectiveLineOptions
+                  )
+                : ''
+            }
             onChange={(e) => handleFieldChange('line', e.target.value)}
             disabled={isLineDisabled}
             className="w-full text-xs bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-md py-1.5 px-2 text-slate-700 focus:bg-white focus:outline-hidden focus:ring-1.5 focus:ring-sky-500 transition-all cursor-pointer h-[32px] min-w-0 disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-100"
           >
             <option value="">
-              {loading.line
-                ? 'Loading Lines...'
-                : errors.line
-                  ? 'Failed to load lines'
-                  : 'All Lines'}
+              {!hasSubDepartmentSelected
+                ? 'Select Sub-dept first'
+                : loading.line
+                  ? 'Loading Lines...'
+                  : errors.line
+                    ? 'Failed to load lines'
+                    : 'All Lines'}
             </option>
             {renderOptions(effectiveLineOptions)}
           </select>
         </div>
 
-        {/* 5. Machine (dependent on Line) */}
+        {/* 5. Machine (strictly dependent on Line) */}
         <div className="min-w-0">
           <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1 tracking-tight truncate">
             <span>Machine</span>
@@ -1274,20 +1024,26 @@ export default function Filters({
             )}
           </label>
           <select
-            value={getActiveSelectValue(
-              currentFilters.machine,
-              effectiveMachineOptions
-            )}
+            value={
+              hasLineSelected
+                ? getActiveSelectValue(
+                    currentFilters.machine,
+                    effectiveMachineOptions
+                  )
+                : ''
+            }
             onChange={(e) => handleFieldChange('machine', e.target.value)}
             disabled={isMachineDisabled}
             className="w-full text-xs bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-md py-1.5 px-2 text-slate-700 focus:bg-white focus:outline-hidden focus:ring-1.5 focus:ring-sky-500 transition-all cursor-pointer h-[32px] min-w-0 disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-100"
           >
             <option value="">
-              {loading.machine
-                ? 'Loading Machines...'
-                : errors.machine
-                  ? 'Failed to load machines'
-                  : 'All Machines'}
+              {!hasLineSelected
+                ? 'Select Line first'
+                : loading.machine
+                  ? 'Loading Machines...'
+                  : errors.machine
+                    ? 'Failed to load machines'
+                    : 'All Machines'}
             </option>
             {renderOptions(effectiveMachineOptions)}
           </select>
@@ -1308,174 +1064,62 @@ export default function Filters({
           </select>
         </div>
 
-        {/* 7. Date Range (with Dual Calendars) */}
-        <div
-          className="col-span-2 sm:col-span-1 min-w-0 relative"
-          ref={datePickerRef}
-        >
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1 tracking-tight truncate">
-            Date Range
-          </label>
-          <div
-            onClick={handleToggleDatePicker}
-            className={`w-full flex items-center justify-between text-xs bg-slate-50 border ${
-              isDatePickerOpen
-                ? 'border-sky-500 ring-1.5 ring-sky-500 bg-white'
-                : 'border-slate-200 hover:border-slate-300'
-            } rounded-md py-1.5 px-2 text-slate-700 transition-all cursor-pointer h-[32px] min-w-0 select-none`}
-            role="button"
-            tabIndex={0}
-            aria-haspopup="dialog"
-            aria-expanded={isDatePickerOpen}
+        {/* 7. From Date */}
+        <div className="min-w-0">
+          <label
+            htmlFor={`${filterIdPrefix}-from-date`}
+            className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1 tracking-tight truncate"
           >
-            <div className="flex items-center space-x-1.5 min-w-0 flex-1 truncate">
-              <Calendar className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-              {startDate || endDate ? (
-                <div className="flex items-center space-x-1 text-[11px] font-medium text-slate-800 truncate">
-                  <span className="truncate">{startDate || 'From'}</span>
-                  <span className="text-slate-400 font-bold text-[10px]">
-                    →
-                  </span>
-                  <span className="truncate">{endDate || 'To'}</span>
-                </div>
-              ) : (
-                <span className="text-slate-400 text-xs truncate">
-                  From - To
-                </span>
-              )}
-            </div>
-
-            {(startDate || endDate) && (
+            <span>From Date</span>
+            {startDate && (
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleClearDateRange()
-                }}
-                className="p-0.5 ml-1 text-slate-400 hover:text-rose-600 hover:bg-slate-200/60 rounded transition-colors"
-                title="Clear date range"
+                onClick={() => handleDateInputChange('from', '')}
+                className="text-[10px] font-medium text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                title="Clear From Date"
               >
-                <X className="w-3 h-3" />
+                Clear
               </button>
             )}
-          </div>
+          </label>
+          <input
+            id={`${filterIdPrefix}-from-date`}
+            type="date"
+            value={startDate}
+            max={endDate || undefined}
+            onChange={(e) => handleDateInputChange('from', e.target.value)}
+            aria-label="From Date"
+            className="w-full text-xs bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-md py-1 px-2 text-slate-700 focus:bg-white focus:outline-hidden focus:ring-1.5 focus:ring-sky-500 transition-all cursor-pointer h-[32px] min-w-0"
+          />
+        </div>
 
-          {/* TWO-CALENDAR DATE RANGE POPOVER */}
-          {isDatePickerOpen && (
-            <div
-              className="absolute top-[calc(100%+6px)] right-0 z-50 bg-white rounded-xl shadow-2xl border border-slate-200/90 p-3 sm:p-4 w-[92vw] sm:w-[520px] md:w-[560px] select-none animate-in fade-in zoom-in-95 duration-150"
-              onMouseLeave={() => setHoverDate(null)}
-            >
-              {/* Popover Top: Selected From & To Badges */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
-                <div className="flex items-center space-x-2">
-                  {/* From Date Box */}
-                  <div
-                    onClick={() => setActiveRangeField('from')}
-                    className={`flex-1 sm:flex-initial px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-all ${
-                      activeRangeField === 'from'
-                        ? 'border-sky-500 bg-sky-50/70 text-sky-900 ring-1 ring-sky-500/50 font-semibold'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                      From Date
-                    </div>
-                    <div className="truncate font-mono">
-                      {draftStart || 'Select start date'}
-                    </div>
-                  </div>
-
-                  <span className="text-slate-300 font-bold text-xs">→</span>
-
-                  {/* To Date Box */}
-                  <div
-                    onClick={() => setActiveRangeField('to')}
-                    className={`flex-1 sm:flex-initial px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-all ${
-                      activeRangeField === 'to'
-                        ? 'border-sky-500 bg-sky-50/70 text-sky-900 ring-1 ring-sky-500/50 font-semibold'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                      To Date
-                    </div>
-                    <div className="truncate font-mono">
-                      {draftEnd || 'Select end date'}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Preset shortcuts on mobile/desktop */}
-                <div className="flex items-center space-x-1 overflow-x-auto text-[11px] font-medium text-slate-500">
-                  <button
-                    type="button"
-                    onClick={() => applyPreset('today')}
-                    className="px-2 py-1 rounded-md hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyPreset('last7')}
-                    className="px-2 py-1 rounded-md hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
-                  >
-                    7D
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyPreset('thisMonth')}
-                    className="px-2 py-1 rounded-md hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
-                  >
-                    This Month
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyPreset('last30')}
-                    className="px-2 py-1 rounded-md hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
-                  >
-                    30D
-                  </button>
-                </div>
-              </div>
-
-              {/* Two Calendars Side by Side */}
-              <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 pb-3">
-                {renderMonthCalendar(leftYear, leftMonth, true)}
-                <div className="hidden sm:block w-px bg-slate-100" />
-                {renderMonthCalendar(rightYear, rightMonth, false)}
-              </div>
-
-              {/* Popover Footer */}
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={handleClearDateRange}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                >
-                  Clear Range
-                </button>
-
-                <div className="flex items-center space-x-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsDatePickerOpen(false)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleApplyDateRange}
-                    className="flex items-center space-x-1 px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#0b295c] hover:bg-[#082046] shadow-xs transition-colors cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Apply</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+        {/* 8. To Date */}
+        <div className="min-w-0">
+          <label
+            htmlFor={`${filterIdPrefix}-to-date`}
+            className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1 tracking-tight truncate"
+          >
+            <span>To Date</span>
+            {endDate && (
+              <button
+                type="button"
+                onClick={() => handleDateInputChange('to', '')}
+                className="text-[10px] font-medium text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                title="Clear To Date"
+              >
+                Clear
+              </button>
+            )}
+          </label>
+          <input
+            id={`${filterIdPrefix}-to-date`}
+            type="date"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={(e) => handleDateInputChange('to', e.target.value)}
+            aria-label="To Date"
+            className="w-full text-xs bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-md py-1 px-2 text-slate-700 focus:bg-white focus:outline-hidden focus:ring-1.5 focus:ring-sky-500 transition-all cursor-pointer h-[32px] min-w-0"
+          />
         </div>
       </div>
     </div>

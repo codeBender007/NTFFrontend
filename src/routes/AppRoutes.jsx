@@ -43,6 +43,7 @@ const SectionPage = lazy(() => import('@/features/lms/pages/SectionPage.jsx'))
 const LinesPage = lazy(() => import('@/features/lms/pages/LinesPage.jsx'))
 const MachinePage = lazy(() => import('@/features/lms/pages/MachinePage.jsx'))
 const UsersPage = lazy(() => import('@/features/lms/pages/UsersPage.jsx'))
+const TraineeEmployeesPage = lazy(() => import('@/features/lms/pages/TraineeEmployeesPage.jsx'))
 const UserProfile = lazy(() => import('@/features/lms/pages/UserProfile.jsx'))
 const Roles = lazy(() => import('@/features/lms/pages/Roles.jsx'))
 const OperatorsPage = lazy(() => import('@/features/lms/pages/OperatorsPage.jsx'))
@@ -208,6 +209,8 @@ export default function AppRoutes() {
 
             {/* User Management and Profiles */}
             <Route path="users" element={<UsersPage />} />
+            <Route path="trainee-employees" element={<TraineeEmployeesPage />} />
+            <Route path="trainee-employee" element={<TraineeEmployeesPage />} />
             <Route path="user/:id" element={<UserProfile />} />
 
             {/* Roles & Permissions */}

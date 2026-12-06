@@ -1,7 +1,16 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Building2, CirclePlus, Pencil, Search, Trash2, X } from "lucide-react";
 import Filters from "../../../components/Filters";
+import DepartmentApi from "../services/DepartmentApi";
+import SubDepartmentApi from "../services/SubDepartmentApi";
+import LinesApi from "../services/LinesApi";
+import MachinesApi from "../services/MachinesApi";
+import {
+  findMatchingHierarchyOption,
+  reconcileUserHierarchyState,
+} from "@/utils/hierarchyCascade";
+import { useCascadingHierarchy } from "@/hooks/useCascadingHierarchy";
 import {
   OPERATORS_STORAGE_KEY,
   createId,
@@ -16,7 +25,38 @@ import {
 } from "../utils/operatorUtils";
 
 const inputClass =
-  "h-11 w-full rounded-xl border border-[#e2edf2] px-3 text-sm outline-none transition focus:border-[#0d9488] focus:ring-2 focus:ring-[#0d9488]/15";
+  "h-11 w-full rounded-xl border border-[#e2edf2] px-3 text-sm outline-none transition focus:border-[#0d9488] focus:ring-2 focus:ring-[#0d9488]/15 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70";
+
+const normalizeHierarchyItems = (data, nameKeys = ["name"]) => {
+  const list = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.data)
+      ? data.data
+      : Array.isArray(data?.items)
+        ? data.items
+        : [];
+  return list
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      let name = "";
+      for (const k of nameKeys) {
+        if (item[k]) {
+          name = String(item[k]).trim();
+          break;
+        }
+      }
+      if (!name) return null;
+      return {
+        id: item.id ?? name,
+        name,
+        departmentId: item.departmentId ?? item.department_id,
+        subDepartmentId: item.subDepartmentId ?? item.sub_department_id,
+        lineId: item.lineId ?? item.line_id,
+        raw: item,
+      };
+    })
+    .filter(Boolean);
+};
 
 const Operators = ({ operators: propOperators, setOperators: propSetOperators }) => {
   const navigate = useNavigate();
@@ -36,6 +76,64 @@ const Operators = ({ operators: propOperators, setOperators: propSetOperators })
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [toast, setToast] = useState("");
+  const [apiDepartments, setApiDepartments] = useState([]);
+  const [apiSubDepartments, setApiSubDepartments] = useState([]);
+  const [apiLines, setApiLines] = useState([]);
+  const [apiMachines, setApiMachines] = useState([]);
+
+  useEffect(() => {
+    if (!formModalOpen) return;
+    let cancelled = false;
+    const loadLookups = async () => {
+      const [dRes, sdRes, lRes, mRes] = await Promise.allSettled([
+        DepartmentApi.getDepartments(),
+        SubDepartmentApi.getSubDepartments(),
+        LinesApi.getLines(),
+        MachinesApi.getMachines(),
+      ]);
+      if (cancelled) return;
+      if (dRes.status === "fulfilled") {
+        setApiDepartments(
+          normalizeHierarchyItems(dRes.value?.data, [
+            "departmentName",
+            "name",
+            "department_name",
+          ]),
+        );
+      }
+      if (sdRes.status === "fulfilled") {
+        setApiSubDepartments(
+          normalizeHierarchyItems(sdRes.value?.data, [
+            "subDepartmentName",
+            "name",
+            "sub_department_name",
+          ]),
+        );
+      }
+      if (lRes.status === "fulfilled") {
+        setApiLines(
+          normalizeHierarchyItems(lRes.value?.data, [
+            "lineName",
+            "name",
+            "line_name",
+          ]),
+        );
+      }
+      if (mRes.status === "fulfilled") {
+        setApiMachines(
+          normalizeHierarchyItems(mRes.value?.data, [
+            "machineName",
+            "name",
+            "machine_name",
+          ]),
+        );
+      }
+    };
+    loadLookups();
+    return () => {
+      cancelled = true;
+    };
+  }, [formModalOpen]);
 
   const showToast = (message) => {
     setToast(message);
@@ -77,9 +175,69 @@ const Operators = ({ operators: propOperators, setOperators: propSetOperators })
     setFormModalOpen(true);
   };
 
+  const effectiveDepartments = useMemo(() => {
+    if (apiDepartments.length > 0) return apiDepartments;
+    return departmentOptions.map((name) => ({ id: name, name }));
+  }, [apiDepartments, departmentOptions]);
+
+  const effectiveSubDepartments = useMemo(() => {
+    if (apiSubDepartments.length > 0) return apiSubDepartments;
+    const map = new Map();
+    operators.forEach((op) => {
+      if (op.department && op.subDepartment) {
+        map.set(`${op.department}::${op.subDepartment}`, {
+          id: op.subDepartment,
+          name: op.subDepartment,
+          departmentName: op.department,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [apiSubDepartments, operators]);
+
+  const effectiveLines = useMemo(() => {
+    if (apiLines.length > 0) return apiLines;
+    const map = new Map();
+    operators.forEach((op) => {
+      if (op.subDepartment && op.line) {
+        map.set(`${op.subDepartment}::${op.line}`, {
+          id: op.line,
+          name: op.line,
+          subDepartmentName: op.subDepartment,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [apiLines, operators]);
+
+  const effectiveMachines = useMemo(() => {
+    if (apiMachines.length > 0) return apiMachines;
+    const map = new Map();
+    operators.forEach((op) => {
+      if (op.line && op.machine) {
+        map.set(`${op.line}::${op.machine}`, {
+          id: op.machine,
+          name: op.machine,
+          lineName: op.line,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [apiMachines, operators]);
+
   const openEditModal = (operator) => {
     setEditingOperator(operator);
-    setForm(operator);
+    const reconciled = reconcileUserHierarchyState(operator, {
+      departments: effectiveDepartments,
+      subDepartments: effectiveSubDepartments,
+      lines: effectiveLines,
+      machines: effectiveMachines,
+    });
+    setForm({
+      ...EMPTY_USER_FORM,
+      ...operator,
+      ...reconciled,
+    });
     setFormModalOpen(true);
   };
 
@@ -146,11 +304,238 @@ const Operators = ({ operators: propOperators, setOperators: propSetOperators })
     setDeleteTarget(null);
   };
 
+  const {
+    hasDept: modalHasDept,
+    hasSubDept: modalHasSubDept,
+    hasLine: modalHasLine,
+    subDepartmentOptions: modalSubDepartmentOptions,
+    lineOptions: modalLineOptions,
+    machineOptions: modalMachineOptions,
+  } = useCascadingHierarchy({
+    enabled: formModalOpen,
+    department: form.department,
+    departmentId: form.departmentId,
+    subDepartment: form.subDepartment,
+    subDepartmentId: form.subDepartmentId,
+    line: form.line,
+    lineId: form.lineId,
+    departments: effectiveDepartments,
+    fallbackSubDepartments: effectiveSubDepartments,
+    fallbackLines: effectiveLines,
+    fallbackMachines: effectiveMachines,
+  });
+
   const renderFormField = (field) => {
     const value = form[field.key] || "";
 
+    if (field.key === "department") {
+      const matchedDept = findMatchingHierarchyOption(
+        form.departmentId,
+        value,
+        effectiveDepartments,
+      );
+      const activeValue = matchedDept ? matchedDept.name : value;
+      const rawOptions = effectiveDepartments.map((d) => d.name);
+      const options =
+        activeValue &&
+        !rawOptions.some(
+          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+        )
+          ? [activeValue, ...rawOptions]
+          : rawOptions;
+      return (
+        <select
+          value={activeValue}
+          onChange={(event) => {
+            const selectedName = event.target.value;
+            const deptObj = findMatchingHierarchyOption(
+              selectedName,
+              selectedName,
+              effectiveDepartments,
+            );
+            setForm((prev) => ({
+              ...prev,
+              department: selectedName,
+              departmentId: deptObj?.id ?? null,
+              subDepartment: "",
+              subDepartmentId: null,
+              line: "",
+              lineId: null,
+              machine: "",
+              machineId: null,
+            }));
+          }}
+          className={inputClass}
+        >
+          <option value="">Select department</option>
+          {options.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      );
+    }
+
+    if (field.key === "subDepartment") {
+      const matchedSub = modalHasDept
+        ? findMatchingHierarchyOption(
+            form.subDepartmentId,
+            value,
+            modalSubDepartmentOptions,
+          )
+        : null;
+      const activeValue = modalHasDept
+        ? matchedSub
+          ? matchedSub.name
+          : value
+        : "";
+      const rawOptions = modalSubDepartmentOptions.map((sd) => sd.name);
+      const options =
+        modalHasDept &&
+        activeValue &&
+        !rawOptions.some(
+          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+        )
+          ? [activeValue, ...rawOptions]
+          : rawOptions;
+      return (
+        <select
+          value={activeValue}
+          disabled={!modalHasDept}
+          onChange={(event) => {
+            const selectedName = event.target.value;
+            const subObj = findMatchingHierarchyOption(
+              selectedName,
+              selectedName,
+              modalSubDepartmentOptions,
+            );
+            setForm((prev) => ({
+              ...prev,
+              subDepartment: selectedName,
+              subDepartmentId: subObj?.id ?? null,
+              line: "",
+              lineId: null,
+              machine: "",
+              machineId: null,
+            }));
+          }}
+          className={inputClass}
+        >
+          <option value="">
+            {!modalHasDept ? "Select department first" : "Select sub department"}
+          </option>
+          {options.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      );
+    }
+
+    if (field.key === "line") {
+      const matchedLine = modalHasSubDept
+        ? findMatchingHierarchyOption(form.lineId, value, modalLineOptions)
+        : null;
+      const activeValue = modalHasSubDept
+        ? matchedLine
+          ? matchedLine.name
+          : value
+        : "";
+      const rawOptions = modalLineOptions.map((l) => l.name);
+      const options =
+        modalHasSubDept &&
+        activeValue &&
+        !rawOptions.some(
+          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+        )
+          ? [activeValue, ...rawOptions]
+          : rawOptions;
+      return (
+        <select
+          value={activeValue}
+          disabled={!modalHasSubDept}
+          onChange={(event) => {
+            const selectedName = event.target.value;
+            const lineObj = findMatchingHierarchyOption(
+              selectedName,
+              selectedName,
+              modalLineOptions,
+            );
+            setForm((prev) => ({
+              ...prev,
+              line: selectedName,
+              lineId: lineObj?.id ?? null,
+              machine: "",
+              machineId: null,
+            }));
+          }}
+          className={inputClass}
+        >
+          <option value="">
+            {!modalHasSubDept ? "Select sub department first" : "Select line"}
+          </option>
+          {options.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      );
+    }
+
+    if (field.key === "machine") {
+      const matchedMachine = modalHasLine
+        ? findMatchingHierarchyOption(form.machineId, value, modalMachineOptions)
+        : null;
+      const activeValue = modalHasLine
+        ? matchedMachine
+          ? matchedMachine.name
+          : value
+        : "";
+      const rawOptions = modalMachineOptions.map((m) => m.name);
+      const options =
+        modalHasLine &&
+        activeValue &&
+        !rawOptions.some(
+          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+        )
+          ? [activeValue, ...rawOptions]
+          : rawOptions;
+      return (
+        <select
+          value={activeValue}
+          disabled={!modalHasLine}
+          onChange={(event) => {
+            const selectedName = event.target.value;
+            const machObj = findMatchingHierarchyOption(
+              selectedName,
+              selectedName,
+              modalMachineOptions,
+            );
+            setForm((prev) => ({
+              ...prev,
+              machine: selectedName,
+              machineId: machObj?.id ?? null,
+            }));
+          }}
+          className={inputClass}
+        >
+          <option value="">
+            {!modalHasLine ? "Select line first" : "Select machine"}
+          </option>
+          {options.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      );
+    }
+
     if (field.type === "select") {
-      const rawOptions = (field.department ? departmentOptions : field.options) || [];
+      const rawOptions = field.options || [];
       const options =
         value && !rawOptions.includes(value)
           ? [value, ...rawOptions]
