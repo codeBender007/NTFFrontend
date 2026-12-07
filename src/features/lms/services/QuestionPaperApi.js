@@ -305,24 +305,25 @@ const QuestionPaperApi = {
 };
 
 /**
- * Normalizes day_type strings (e.g. "DAY_1", "Day 1", "day1") into canonical "DAY_1" / "DAY_2" or uppercase string.
+ * Normalizes day_type strings (e.g. "DAY_1", "Day 1", "day1", "DAY_3") into canonical "DAY_1" / "DAY_2" / "DAY_3" or uppercase string.
  */
 export const normalizeDayType = (value) => {
   const raw = String(value || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
   if (raw === "DAY1" || raw === "DAY_1") return "DAY_1";
   if (raw === "DAY2" || raw === "DAY_2") return "DAY_2";
+  if (raw === "DAY3" || raw === "DAY_3") return "DAY_3";
   return raw;
 };
 
 /**
- * Strictly selects the official Day 1 or Day 2 DOJO question paper from a list of papers.
+ * Strictly selects the official Day 1, Day 2, or Day 3 DOJO question paper from a list of papers.
  * Prevents custom/generic test papers (e.g. "Level 2") from accidentally hijacking
- * the official Day 1 or Day 2 DOJO assessment pages.
+ * the official Day 1 / Day 2 / Day 3 DOJO assessment pages.
  */
 export const findCanonicalDayPaper = (papers = [], targetDayType = "DAY_1") => {
   if (!Array.isArray(papers) || papers.length === 0) return null;
   const canonical = normalizeDayType(targetDayType);
-  const dayNum = canonical === "DAY_2" ? "2" : "1";
+  const dayNum = canonical === "DAY_3" ? "3" : canonical === "DAY_2" ? "2" : "1";
 
   const matchingDayType = papers.filter((p) => {
     const rawType = p?.day_type ?? p?.dayType ?? p?.raw?.day_type;
@@ -565,7 +566,9 @@ export const mapApiSubmissionToModel = (apiSub) => {
         ? "Day 1 Question Paper"
         : normalizeDayType(apiSub.day_type) === "DAY_2"
           ? "Day 2 Question Paper"
-          : "Question Paper"),
+          : normalizeDayType(apiSub.day_type) === "DAY_3"
+            ? "Day 3 Question Paper"
+            : "Question Paper"),
     userId: apiSub.user_id,
     userName: apiSub.user_name || "",
     userPayCode: apiSub.user_pay_code || "",

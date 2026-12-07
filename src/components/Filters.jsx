@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useId } from 'react'
+import React, { useState, useEffect, useRef, useId, useMemo } from 'react'
 import { Filter, RotateCcw, Loader2 } from 'lucide-react'
 import PlantApi from '@/features/lms/services/PlantApi'
 import DepartmentApi from '@/features/lms/services/DepartmentApi'
@@ -182,52 +182,160 @@ export default function Filters({
   }
 
   // Determine effective option lists with strict sequential parent->child filtering
-  const effectivePlantOptions = hasCustomPlantOptions
-    ? normalizeHierarchyOptions(plantOptions, PLANT_NAME_KEYS)
-    : plants
-  const effectiveDepartmentOptions = !hasPlantSelected
-    ? EMPTY_OPTIONS
-    : hasCustomDeptOptions
-      ? filterDepartmentsForPlant(
-          departmentOptions,
-          currentFilters.plant,
-          effectivePlantOptions,
-          { fromScopedEndpoint: false }
-        )
-      : departments
+  const effectivePlantOptions = useMemo(
+    () =>
+      hasCustomPlantOptions
+        ? normalizeHierarchyOptions(plantOptions, PLANT_NAME_KEYS)
+        : plants,
+    [hasCustomPlantOptions, plantOptions, plants]
+  )
 
-  const effectiveSubDepartmentOptions = !hasDepartmentSelected
-    ? EMPTY_OPTIONS
-    : hasCustomSubDeptOptions
-      ? filterSubDepartmentsForDepartment(
-          subDepartmentOptions,
-          currentFilters.department,
-          effectiveDepartmentOptions,
-          { fromScopedEndpoint: false }
-        )
+  const effectiveDepartmentOptions = useMemo(
+    () =>
+      !hasPlantSelected
+        ? EMPTY_OPTIONS
+        : hasCustomDeptOptions
+          ? filterDepartmentsForPlant(
+              departmentOptions,
+              currentFilters.plant,
+              effectivePlantOptions,
+              { fromScopedEndpoint: false }
+            )
+          : departments,
+    [
+      hasPlantSelected,
+      hasCustomDeptOptions,
+      departmentOptions,
+      currentFilters.plant,
+      effectivePlantOptions,
+      departments,
+    ]
+  )
+
+  const effectiveSubDepartmentOptions = useMemo(
+    () =>
+      !hasDepartmentSelected
+        ? EMPTY_OPTIONS
+        : hasCustomSubDeptOptions
+          ? filterSubDepartmentsForDepartment(
+              subDepartmentOptions,
+              currentFilters.department,
+              effectiveDepartmentOptions,
+              { fromScopedEndpoint: false }
+            )
+          : subDepartments,
+    [
+      hasDepartmentSelected,
+      hasCustomSubDeptOptions,
+      subDepartmentOptions,
+      currentFilters.department,
+      effectiveDepartmentOptions,
+      subDepartments,
+    ]
+  )
+
+  const effectiveLineOptions = useMemo(
+    () =>
+      !hasSubDepartmentSelected
+        ? EMPTY_OPTIONS
+        : hasCustomLineOptions
+          ? filterLinesForSubDepartment(
+              lineOptions,
+              currentFilters.subDepartment,
+              effectiveSubDepartmentOptions,
+              { fromScopedEndpoint: false }
+            )
+          : lines,
+    [
+      hasSubDepartmentSelected,
+      hasCustomLineOptions,
+      lineOptions,
+      currentFilters.subDepartment,
+      effectiveSubDepartmentOptions,
+      lines,
+    ]
+  )
+
+  const effectiveMachineOptions = useMemo(
+    () =>
+      !hasLineSelected
+        ? EMPTY_OPTIONS
+        : hasCustomMachineOptions
+          ? filterMachinesForLine(
+              machineOptions,
+              currentFilters.line,
+              effectiveLineOptions,
+              { fromScopedEndpoint: false }
+            )
+          : machines,
+    [
+      hasLineSelected,
+      hasCustomMachineOptions,
+      machineOptions,
+      currentFilters.line,
+      effectiveLineOptions,
+      machines,
+    ]
+  )
+
+  const resolvedDeptMatchId = useMemo(() => {
+    if (!hasDepartmentSelected) return ''
+    const list = hasCustomDeptOptions ? effectiveDepartmentOptions : departments
+    return (
+      findMatchingHierarchyOption(
+        currentFilters.department,
+        currentFilters.departmentName,
+        list
+      )?.id ?? ''
+    )
+  }, [
+    hasDepartmentSelected,
+    hasCustomDeptOptions,
+    effectiveDepartmentOptions,
+    departments,
+    currentFilters.department,
+    currentFilters.departmentName,
+  ])
+
+  const resolvedSubDeptMatchId = useMemo(() => {
+    if (!hasSubDepartmentSelected) return ''
+    const list = hasCustomSubDeptOptions
+      ? effectiveSubDepartmentOptions
       : subDepartments
+    return (
+      findMatchingHierarchyOption(
+        currentFilters.subDepartment,
+        currentFilters.subDepartmentName,
+        list
+      )?.id ?? ''
+    )
+  }, [
+    hasSubDepartmentSelected,
+    hasCustomSubDeptOptions,
+    effectiveSubDepartmentOptions,
+    subDepartments,
+    currentFilters.subDepartment,
+    currentFilters.subDepartmentName,
+  ])
 
-  const effectiveLineOptions = !hasSubDepartmentSelected
-    ? EMPTY_OPTIONS
-    : hasCustomLineOptions
-      ? filterLinesForSubDepartment(
-          lineOptions,
-          currentFilters.subDepartment,
-          effectiveSubDepartmentOptions,
-          { fromScopedEndpoint: false }
-        )
-      : lines
-
-  const effectiveMachineOptions = !hasLineSelected
-    ? EMPTY_OPTIONS
-    : hasCustomMachineOptions
-      ? filterMachinesForLine(
-          machineOptions,
-          currentFilters.line,
-          effectiveLineOptions,
-          { fromScopedEndpoint: false }
-        )
-      : machines
+  const resolvedLineMatchId = useMemo(() => {
+    if (!hasLineSelected) return ''
+    const list = hasCustomLineOptions ? effectiveLineOptions : lines
+    return (
+      findMatchingHierarchyOption(
+        currentFilters.line,
+        currentFilters.lineName,
+        list
+      )?.id ?? ''
+    )
+  }, [
+    hasLineSelected,
+    hasCustomLineOptions,
+    effectiveLineOptions,
+    lines,
+    currentFilters.line,
+    currentFilters.lineName,
+  ])
 
   const effectiveShiftOptions =
     shiftOptions?.length > 0 ? shiftOptions : DEFAULT_SHIFTS
@@ -277,9 +385,9 @@ export default function Filters({
 
     if (!hasHierarchySelection(currentFilters.plant)) {
       Promise.resolve().then(() => {
-        setDepartments([])
-        setErrors((prev) => ({ ...prev, department: null }))
-        setLoading((prev) => ({ ...prev, department: false }))
+        setDepartments((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS))
+        setErrors((prev) => (prev.department === null ? prev : { ...prev, department: null }))
+        setLoading((prev) => (prev.department === false ? prev : { ...prev, department: false }))
       })
       return
     }
@@ -368,9 +476,13 @@ export default function Filters({
       !hasHierarchySelection(currentFilters.department)
     ) {
       Promise.resolve().then(() => {
-        setSubDepartments([])
-        setErrors((prev) => ({ ...prev, subDepartment: null }))
-        setLoading((prev) => ({ ...prev, subDepartment: false }))
+        setSubDepartments((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS))
+        setErrors((prev) =>
+          prev.subDepartment === null ? prev : { ...prev, subDepartment: null }
+        )
+        setLoading((prev) =>
+          prev.subDepartment === false ? prev : { ...prev, subDepartment: false }
+        )
       })
       return
     }
@@ -382,12 +494,7 @@ export default function Filters({
       setLoading((prev) => ({ ...prev, subDepartment: true }))
       setErrors((prev) => ({ ...prev, subDepartment: null }))
       try {
-        const deptList =
-          departmentsRef.current?.length > 0
-            ? departmentsRef.current
-            : hasCustomDeptOptions
-              ? departmentOptions
-              : departments
+        const deptList = departmentsRef.current || EMPTY_OPTIONS
         const deptMatch = findMatchingHierarchyOption(
           currentFilters.department,
           currentFilters.departmentName,
@@ -461,9 +568,7 @@ export default function Filters({
     currentFilters.plant,
     currentFilters.department,
     currentFilters.departmentName,
-    departments,
-    departmentOptions,
-    hasCustomDeptOptions,
+    resolvedDeptMatchId,
     hasCustomSubDeptOptions,
   ])
 
@@ -478,9 +583,9 @@ export default function Filters({
       !hasHierarchySelection(currentFilters.subDepartment)
     ) {
       Promise.resolve().then(() => {
-        setLines([])
-        setErrors((prev) => ({ ...prev, line: null }))
-        setLoading((prev) => ({ ...prev, line: false }))
+        setLines((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS))
+        setErrors((prev) => (prev.line === null ? prev : { ...prev, line: null }))
+        setLoading((prev) => (prev.line === false ? prev : { ...prev, line: false }))
       })
       return
     }
@@ -492,10 +597,7 @@ export default function Filters({
       setLoading((prev) => ({ ...prev, line: true }))
       setErrors((prev) => ({ ...prev, line: null }))
       try {
-        const subDeptList =
-          subDepartmentsRef.current?.length > 0
-            ? subDepartmentsRef.current
-            : subDepartments
+        const subDeptList = subDepartmentsRef.current || EMPTY_OPTIONS
         const subDeptMatch = findMatchingHierarchyOption(
           currentFilters.subDepartment,
           currentFilters.subDepartmentName,
@@ -574,7 +676,7 @@ export default function Filters({
     currentFilters.department,
     currentFilters.subDepartment,
     currentFilters.subDepartmentName,
-    subDepartments,
+    resolvedSubDeptMatchId,
     hasCustomLineOptions,
   ])
 
@@ -590,9 +692,9 @@ export default function Filters({
       !hasHierarchySelection(currentFilters.line)
     ) {
       Promise.resolve().then(() => {
-        setMachines([])
-        setErrors((prev) => ({ ...prev, machine: null }))
-        setLoading((prev) => ({ ...prev, machine: false }))
+        setMachines((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS))
+        setErrors((prev) => (prev.machine === null ? prev : { ...prev, machine: null }))
+        setLoading((prev) => (prev.machine === false ? prev : { ...prev, machine: false }))
       })
       return
     }
@@ -604,8 +706,7 @@ export default function Filters({
       setLoading((prev) => ({ ...prev, machine: true }))
       setErrors((prev) => ({ ...prev, machine: null }))
       try {
-        const lineList =
-          linesRef.current?.length > 0 ? linesRef.current : lines
+        const lineList = linesRef.current || EMPTY_OPTIONS
         const lineMatch = findMatchingHierarchyOption(
           currentFilters.line,
           currentFilters.lineName,
@@ -682,7 +783,7 @@ export default function Filters({
     currentFilters.subDepartment,
     currentFilters.line,
     currentFilters.lineName,
-    lines,
+    resolvedLineMatchId,
     hasCustomMachineOptions,
   ])
 

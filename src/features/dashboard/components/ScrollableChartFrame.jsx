@@ -27,7 +27,8 @@ export default function ScrollableChartFrame({
 
     const measure = () => {
       if (el.clientWidth > 0) {
-        setViewportWidth(el.clientWidth)
+        const nextWidth = el.clientWidth
+        setViewportWidth((prev) => (prev === nextWidth ? prev : nextWidth))
       }
     }
 
@@ -55,7 +56,8 @@ export default function ScrollableChartFrame({
   )
 
   const handleScroll = (e) => {
-    setScrollLeft(e.currentTarget.scrollLeft)
+    const nextScrollLeft = e.currentTarget.scrollLeft
+    setScrollLeft((prev) => (prev === nextScrollLeft ? prev : nextScrollLeft))
   }
 
   const totalWidth = (viewportWidth || fallbackWidth) + yAxisWidth

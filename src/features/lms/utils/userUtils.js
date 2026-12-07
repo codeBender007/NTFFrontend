@@ -364,10 +364,11 @@ export const applyUserLocalOverrides = (usersList = []) => {
 };
 
 export const applyRoleDesignationOverrides = (usersList = []) => {
-  if (!Array.isArray(usersList) || usersList.length === 0) return usersList;
-  
-  // First apply general user local overrides (empName, payCode, joiningDate, etc.)
+  if (!Array.isArray(usersList)) return usersList;
+
+  // First apply general user local overrides (empName, payCode, joiningDate, _localAdded, etc.)
   const withUserOverrides = applyUserLocalOverrides(usersList);
+  if (withUserOverrides.length === 0) return withUserOverrides;
   
   const overrides = getRoleDesignationOverrides();
   if (!overrides || Object.keys(overrides).length === 0) return withUserOverrides;

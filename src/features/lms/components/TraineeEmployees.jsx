@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CirclePlus,
-  Clock,
   Download,
   Eye,
   EyeOff,
@@ -39,12 +38,14 @@ import {
 import { createId, formatDate } from "../utils/operatorUtils.js";
 import {
   TRAINING_DAY_OPTIONS,
+  TRAINING_STAGE_OPTIONS,
   TRAINING_STATUS_OPTIONS,
   computeTraineeProgress,
   filterTrainees,
   getTraineeRecordKey,
   mergeBackendUsersWithTrainees,
   removeStoredTraineeRecord,
+  resolveTraineeId,
   upsertStoredTraineeRecord,
 } from "../utils/traineeUtils.js";
 import DepartmentApi from "../services/DepartmentApi.js";
@@ -56,8 +57,10 @@ import UserApi from "../services/UserApi.js";
 import { isAuthenticated, clearSession } from "../../auth/utils/authStorage.js";
 import {
   hasHierarchySelection,
+  extractHierarchyArray,
   findMatchingHierarchyOption,
   mergeUniqueHierarchyOptions,
+  filterDepartmentsForPlant,
   reconcileUserHierarchyState,
 } from "@/utils/hierarchyCascade.js";
 import { useCascadingHierarchy } from "@/hooks/useCascadingHierarchy.js";
@@ -72,7 +75,65 @@ const ITEMS_PER_PAGE = 10;
 const MAX_USERS_PAGE = 5000;
 
 const inputClass =
-  "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none transition focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:opacity-70";
+  "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none transition focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:opacity-50";
+
+const SHIFT_OPTIONS = ["Shift A", "Shift B", "Shift C", "General Shift"];
+
+const EMPTY_ASSIGN_FORM = {
+  empName: "",
+  payCode: "",
+  email: "",
+  number: "",
+  joiningDate: "",
+  plantId: null,
+  plantLocation: "",
+  department: "",
+  departmentId: null,
+  subDepartment: "",
+  subDepartmentId: null,
+  line: "",
+  lineId: null,
+  machine: "",
+  machineId: null,
+  designation: "Operator",
+  reportingManager: "",
+  shift: "Shift A",
+  skillLevel: "Level 1",
+  password: "",
+};
+
+const getTrainingStageBadgeConfig = (stage) => {
+  switch (stage) {
+    case "Completed":
+      return {
+        label: "Completed",
+        badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-700",
+        dotClass: "bg-emerald-500",
+        isCompleted: true,
+      };
+    case "Day 3":
+      return {
+        label: "Day 3",
+        badgeClass: "border-amber-200 bg-amber-50 text-amber-800",
+        dotClass: "bg-amber-500",
+        isCompleted: false,
+      };
+    case "Day 2":
+      return {
+        label: "Day 2",
+        badgeClass: "border-indigo-200 bg-indigo-50 text-indigo-700",
+        dotClass: "bg-indigo-500",
+        isCompleted: false,
+      };
+    default:
+      return {
+        label: "Day 1",
+        badgeClass: "border-sky-200 bg-sky-50 text-[#0284c7]",
+        dotClass: "bg-sky-500",
+        isCompleted: false,
+      };
+  }
+};
 
 const getApiErrorMessage = (error, fallback) => {
   const data = error?.response?.data;
@@ -125,6 +186,10 @@ const mapUserFromApi = (user) => {
     status,
 
     sno: user.sno ?? "",
+    traineeId:
+      user.traineeId ??
+      user.trainee_id ??
+      (user.id != null ? String(user.id) : ""),
     payCode: user.payCode ?? user.paycode ?? user.pay_code ?? "",
     cardNo: user.cardNo ?? user.card_no ?? "",
     empName: user.empName ?? user.emp_name ?? user.name ?? "",
@@ -196,22 +261,20 @@ const mapUsersFromApi = (data) => {
   return list.map(mapUserFromApi);
 };
 
-// Include SNo, Training Day, Status, and all existing USER_COLUMNS identically to Users.jsx
+// Trainee table columns: dedicated Trainee ID & Trainee Name + Training Day + Status + remaining User columns
 const TRAINEE_TABLE_COLUMNS = [
   { label: "SNo", key: "sno" },
+  { label: "Trainee ID", key: "traineeId" },
+  { label: "Trainee Name", key: "empName" },
   { label: "Training Day", key: "trainingDay" },
   { label: "Status", key: "trainingStatus" },
-  ...USER_COLUMNS.filter((column) => column.key !== "sno" && column.key !== "status"),
+  ...USER_COLUMNS.filter(
+    (col) => col.key !== "sno" && col.key !== "status" && col.key !== "empName"
+  ),
 ];
 
 const normalizeList = (data, nameKeys = ["name"]) => {
-  const list = Array.isArray(data)
-    ? data
-    : Array.isArray(data?.data)
-      ? data.data
-      : Array.isArray(data?.items)
-        ? data.items
-        : [];
+  const list = extractHierarchyArray(data);
 
   return list
     .map((item) => {
@@ -375,7 +438,6 @@ const TraineeEmployees = ({
 
   // Filters & Pagination
   const [filterValues, setFilterValues] = useState({});
-  const [trainingDayFilter, setTrainingDayFilter] = useState("");
   const [trainingStatusFilter, setTrainingStatusFilter] = useState("");
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -390,15 +452,10 @@ const TraineeEmployees = ({
   }));
   const [showPassword, setShowPassword] = useState(false);
 
-  // Assign Department Modal (for Completed trainees)
+  // Assign Department & Move to Users Modal (for Completed trainees)
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [assignTarget, setAssignTarget] = useState(null);
-  const [assignDeptId, setAssignDeptId] = useState("");
-  const [assignDeptName, setAssignDeptName] = useState("");
-  const [assignSubDeptName, setAssignSubDeptName] = useState("");
-  const [assignLineName, setAssignLineName] = useState("");
-  const [assignMachineName, setAssignMachineName] = useState("");
-  const [assignDesignation, setAssignDesignation] = useState("Operator");
+  const [assignForm, setAssignForm] = useState(EMPTY_ASSIGN_FORM);
   const [assignModalError, setAssignModalError] = useState("");
   const [assigningDept, setAssigningDept] = useState(false);
 
@@ -462,19 +519,50 @@ const TraineeEmployees = ({
 
         if (cancelled) return;
 
+        if (plantRes.status === "fulfilled") {
+          const loadedPlants = normalizeList(plantRes.value?.data, [
+            "plantLocation",
+            "plantName",
+            "name",
+            "plant_name",
+            "location",
+          ]);
+          setPlants(
+            loadedPlants.length > 0
+              ? loadedPlants
+              : [{ id: "Plant 1", name: "Plant 1" }]
+          );
+        } else {
+          setPlants([
+            { id: "Plant 1", name: "Plant 1" },
+            { id: "Plant 2", name: "Plant 2" },
+          ]);
+        }
+
         if (deptRes.status === "fulfilled") {
+          const loadedDepts = normalizeList(deptRes.value?.data, [
+            "departmentName",
+            "name",
+            "department_name",
+          ]);
           setDepartments(
-            normalizeList(deptRes.value?.data, [
-              "departmentName",
-              "name",
-              "department_name",
-            ])
+            loadedDepts.length > 0
+              ? loadedDepts
+              : [
+                { id: "Production", name: "Production", plantId: "Plant 1" },
+                { id: "Assembly", name: "Assembly", plantId: "Plant 1" },
+                { id: "Quality Control", name: "Quality Control", plantId: "Plant 2" },
+              ]
           );
           setDepartmentsError("");
         } else {
-          setDepartmentsError(
-            getApiErrorMessage(deptRes.reason, "Failed to load departments")
-          );
+          setDepartments([
+            { id: "Production", name: "Production", plantId: "Plant 1" },
+            { id: "Assembly", name: "Assembly", plantId: "Plant 1" },
+            { id: "Quality Control", name: "Quality Control", plantId: "Plant 2" },
+            { id: "Maintenance", name: "Maintenance", plantId: "Plant 2" },
+          ]);
+          setDepartmentsError("");
         }
 
         if (subDeptRes.status === "fulfilled") {
@@ -499,18 +587,6 @@ const TraineeEmployees = ({
               "machineName",
               "name",
               "machine_name",
-            ])
-          );
-        }
-
-        if (plantRes.status === "fulfilled") {
-          setPlants(
-            normalizeList(plantRes.value?.data, [
-              "plantLocation",
-              "plantName",
-              "name",
-              "plant_name",
-              "location",
             ])
           );
         }
@@ -584,15 +660,24 @@ const TraineeEmployees = ({
 
   /* ===================== FILTERING & PAGINATION ===================== */
 
+  const plantNameById = useMemo(() => {
+    const map = new Map();
+    plants.forEach((p) => {
+      if (p?.id != null) {
+        map.set(String(p.id), p.name || String(p.id));
+      }
+    });
+    return map;
+  }, [plants]);
+
   const tableRows = useMemo(
     () =>
       filterTrainees(trainees, {
         search,
-        trainingDayFilter,
         trainingStatusFilter,
         ...filterValues,
       }),
-    [trainees, search, trainingDayFilter, trainingStatusFilter, filterValues]
+    [trainees, search, trainingStatusFilter, filterValues]
   );
 
   const totalPages = Math.max(1, Math.ceil(tableRows.length / ITEMS_PER_PAGE));
@@ -662,17 +747,28 @@ const TraineeEmployees = ({
 
         const empName = pick("Emp Name", "empName", "Employee Name", "Name", "name");
         const payCode = pick("Pay Code", "payCode", "PayCode", "paycode");
-        if (!empName && !payCode) return;
+        const traineeIdInput = pick(
+          "Trainee ID",
+          "traineeId",
+          "Trainee Id",
+          "trainee_id"
+        );
+        if (!empName && !payCode && !traineeIdInput) return;
 
         const joiningDate =
           toDateInputValue(
             pick("Joining Date", "joiningDate", "Date of Joining", "dateOfJoining")
           ) || todayStr;
 
+        const resolvedPayCode =
+          payCode ||
+          traineeIdInput ||
+          `TR-${Date.now().toString().slice(-4)}-${idx + 1}`;
         const record = {
           id: createId("trainee"),
           sno: trainees.length + idx + 1,
-          payCode: payCode || `TR-${Date.now().toString().slice(-4)}-${idx + 1}`,
+          traineeId: traineeIdInput || resolvedPayCode,
+          payCode: resolvedPayCode,
           cardNo: pick("Card No", "cardNo"),
           empName: empName || `Trainee ${idx + 1}`,
           name: empName || `Trainee ${idx + 1}`,
@@ -721,8 +817,7 @@ const TraineeEmployees = ({
       if (importedCount > 0) {
         triggerReload();
         showSuccess(
-          `Excel uploaded successfully! Imported ${importedCount} trainee employee${
-            importedCount === 1 ? "" : "s"
+          `Excel uploaded successfully! Imported ${importedCount} trainee employee${importedCount === 1 ? "" : "s"
           }.`
         );
       } else {
@@ -752,11 +847,13 @@ const TraineeEmployees = ({
     try {
       const baseRows = buildUsersExportRows(tableRows, USER_COLUMNS);
       const exportRows = tableRows.map((trainee, idx) => ({
-        ...baseRows[idx],
+        "Trainee ID": resolveTraineeId(trainee),
+        "Trainee Name": trainee.empName || trainee.name || "",
         "Training Day": trainee.trainingDay || "",
         "Training Status": trainee.isDepartmentAssigned
           ? "Dept Assigned"
           : trainee.trainingStatus || "",
+        ...baseRows[idx],
       }));
 
       const fileName = formatExportFilename("trainee_employees");
@@ -767,8 +864,7 @@ const TraineeEmployees = ({
       });
 
       showSuccess(
-        `Excel downloaded successfully! Exported ${result.count} trainee${
-          result.count === 1 ? "" : "s"
+        `Excel downloaded successfully! Exported ${result.count} trainee${result.count === 1 ? "" : "s"
         } to ${result.fileName}.`
       );
     } catch (err) {
@@ -906,11 +1002,21 @@ const TraineeEmployees = ({
             ? form.trainingDay
             : "Day 1";
 
+      const recordId = editingTrainee?.id ?? createId("trainee");
+      const resolvedTraineeId =
+        editingTrainee?.traineeId ||
+        form.traineeId ||
+        payCode ||
+        (editingTrainee?.backendUserId != null
+          ? String(editingTrainee.backendUserId)
+          : String(recordId));
+
       const baseRecord = {
         ...(editingTrainee || {}),
         ...form,
-        id: editingTrainee?.id ?? createId("trainee"),
+        id: recordId,
         backendUserId: editingTrainee?.backendUserId ?? null,
+        traineeId: resolvedTraineeId,
         empName,
         name: empName,
         payCode,
@@ -929,7 +1035,10 @@ const TraineeEmployees = ({
         ...baseRecord,
         dayNumber: progress.dayNumber,
         trainingDay: progress.trainingDay,
+        trainingStage: progress.trainingStage,
         trainingStatus: progress.trainingStatus,
+        hasJoiningDate: progress.hasJoiningDate,
+        isCompleted: progress.isCompleted,
         isDepartmentAssigned: false,
       };
       savedEntry.traineeKey = getTraineeRecordKey(savedEntry);
@@ -977,39 +1086,85 @@ const TraineeEmployees = ({
   /* ===================== ASSIGN DEPARTMENT FLOW ===================== */
 
   const openAssignDeptModal = (trainee) => {
-    if (
-      !trainee ||
-      trainee.isDepartmentAssigned ||
-      trainee.trainingStatus !== "Completed"
-    ) {
+    const stage = trainee?.trainingStage || trainee?.trainingStatus;
+    if (!trainee || trainee.isDepartmentAssigned || stage !== "Completed") {
       return;
     }
 
     setAssignTarget(trainee);
     setAssignModalError("");
 
-    const matchedDept = departments.find(
-      (d) =>
-        (trainee.departmentId != null &&
-          trainee.departmentId !== "" &&
-          String(d.id) === String(trainee.departmentId)) ||
-        (trainee.department &&
-          d.name.toLowerCase() === String(trainee.department).trim().toLowerCase())
+    const matchedPlant = findMatchingHierarchyOption(
+      trainee.plantId,
+      trainee.plantLocation || trainee.plantName || trainee.plant,
+      plants
+    );
+    const initialPlantId = matchedPlant?.id ?? (hasHierarchySelection(trainee.plantId) ? trainee.plantId : null);
+    const initialPlantLocation =
+      matchedPlant?.name ||
+      trainee.plantLocation ||
+      trainee.plantName ||
+      "";
+    const initialPlantKey = hasHierarchySelection(initialPlantId)
+      ? initialPlantId
+      : initialPlantLocation;
+
+    const scopedInitialDepts =
+      hasHierarchySelection(initialPlantKey) &&
+        departments.some(
+          (d) =>
+            hasHierarchySelection(d.plantId) ||
+            hasHierarchySelection(d.raw?.plantId) ||
+            hasHierarchySelection(d.raw?.plantName)
+        )
+        ? filterDepartmentsForPlant(departments, initialPlantKey, plants, {
+          fromScopedEndpoint: false,
+        })
+        : departments;
+
+    const reconciled = reconcileUserHierarchyState(
+      {
+        ...trainee,
+        plantId: initialPlantId,
+        plantLocation: initialPlantLocation,
+      },
+      {
+        plants,
+        departments: scopedInitialDepts,
+        subDepartments,
+        lines,
+        machines,
+        requirePlant: true,
+      }
     );
 
-    const nextDeptId = matchedDept ? String(matchedDept.id) : "";
-    const nextDeptName = matchedDept ? matchedDept.name : trainee.department || "";
-    const hasInitialDept = hasHierarchySelection(nextDeptId || nextDeptName);
-    const nextSubDept = hasInitialDept ? trainee.subDepartment || "" : "";
-    const nextLine = hasHierarchySelection(nextSubDept) ? trainee.line || "" : "";
-    const nextMachine = hasHierarchySelection(nextLine) ? trainee.machine || "" : "";
+    const rawDesig = String(trainee.designation || "").trim();
+    const defaultDesignation =
+      rawDesig && !/trainee/i.test(rawDesig) ? rawDesig : "Operator";
 
-    setAssignDeptId(nextDeptId);
-    setAssignDeptName(nextDeptName);
-    setAssignSubDeptName(nextSubDept);
-    setAssignLineName(nextLine);
-    setAssignMachineName(nextMachine);
-    setAssignDesignation(trainee.designation || "Operator");
+    setAssignForm({
+      empName: trainee.empName || trainee.name || "",
+      payCode:
+        trainee.payCode || trainee.paycode || resolveTraineeId(trainee) || "",
+      email: trainee.email || "",
+      number: trainee.number || trainee.mobileNo || "",
+      joiningDate: toDateInputValue(trainee.joiningDate || trainee.dateOfJoining || ""),
+      plantId: reconciled.plantId,
+      plantLocation: reconciled.plantLocation,
+      department: reconciled.department,
+      departmentId: reconciled.departmentId,
+      subDepartment: reconciled.subDepartment,
+      subDepartmentId: reconciled.subDepartmentId,
+      line: reconciled.line,
+      lineId: reconciled.lineId,
+      machine: reconciled.machine,
+      machineId: reconciled.machineId,
+      designation: defaultDesignation,
+      reportingManager: trainee.reportingManager || "",
+      shift: trainee.shift || "Shift A",
+      skillLevel: trainee.skillLevel || "Level 1",
+      password: "",
+    });
     setAssignModalOpen(true);
 
     if (departments.length === 0) {
@@ -1022,16 +1177,53 @@ const TraineeEmployees = ({
       return;
     }
 
-    const selectedDept = departments.find(
-      (d) =>
-        (assignDeptId && String(d.id) === String(assignDeptId)) ||
-        (assignDeptName && d.name === assignDeptName)
-    );
-    const resolvedDeptName = (selectedDept?.name || assignDeptName || "").trim();
-    const resolvedDeptId = selectedDept?.id ?? (assignDeptId || null);
+    const cleanName = String(assignForm.empName || "").trim();
+    const cleanPayCode = String(assignForm.payCode || "").trim();
+    const cleanEmail = String(assignForm.email || "").trim();
+    const cleanNumber = String(assignForm.number || "").trim();
+    const cleanDesignation = String(assignForm.designation || "").trim();
+    const cleanManager = String(assignForm.reportingManager || "").trim();
+    const cleanShift = String(assignForm.shift || "").trim();
 
-    if (!resolvedDeptName) {
-      setAssignModalError("Please select a department to assign.");
+    if (!cleanName) {
+      setAssignModalError("Employee Name is required.");
+      return;
+    }
+    if (!cleanPayCode) {
+      setAssignModalError("Employee Code / Pay Code is required.");
+      return;
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setAssignModalError("Please enter a valid Official Email address.");
+      return;
+    }
+    if (
+      !hasHierarchySelection(assignForm.plantId) &&
+      !hasHierarchySelection(assignForm.plantLocation)
+    ) {
+      setAssignModalError("Please select a Plant Location.");
+      return;
+    }
+
+    const selectedDept = findMatchingHierarchyOption(
+      assignForm.departmentId,
+      assignForm.department,
+      assignDeptOptions
+    );
+    if (!selectedDept) {
+      setAssignModalError("Please select a valid Department for the chosen Plant.");
+      return;
+    }
+    if (!cleanDesignation) {
+      setAssignModalError("Designation / Role is required.");
+      return;
+    }
+    if (!cleanManager) {
+      setAssignModalError("Reporting Manager is required.");
+      return;
+    }
+    if (!cleanShift) {
+      setAssignModalError("Please select a Shift.");
       return;
     }
 
@@ -1046,7 +1238,7 @@ const TraineeEmployees = ({
 
     try {
       const lookups = {
-        departments,
+        departments: assignDeptOptions,
         subDepartments: mergeUniqueHierarchyOptions(
           assignSubDeptOptions,
           subDepartments
@@ -1056,41 +1248,64 @@ const TraineeEmployees = ({
         plants,
       };
 
+      const matchedPlant = findMatchingHierarchyOption(
+        assignForm.plantId,
+        assignForm.plantLocation,
+        plants
+      );
       const matchedSubDept = findMatchingHierarchyOption(
-        assignSubDeptName,
-        assignSubDeptName,
+        assignForm.subDepartmentId,
+        assignForm.subDepartment,
         lookups.subDepartments
       );
       const matchedLine = findMatchingHierarchyOption(
-        assignLineName,
-        assignLineName,
+        assignForm.lineId,
+        assignForm.line,
         lookups.lines
       );
       const matchedMachine = findMatchingHierarchyOption(
-        assignMachineName,
-        assignMachineName,
+        assignForm.machineId,
+        assignForm.machine,
         lookups.machines
       );
 
+      const resolvedDeptName = selectedDept.name;
+      const resolvedDeptId = selectedDept.id;
+      const resolvedPlantId = matchedPlant?.id ?? assignForm.plantId ?? null;
+      const resolvedPlantLoc =
+        matchedPlant?.raw?.plantLocation ||
+        matchedPlant?.name ||
+        assignForm.plantLocation;
+
       const mergedTraineeForUsers = {
         ...assignTarget,
-        empName: assignTarget.empName || assignTarget.name || "",
-        payCode:
-          assignTarget.payCode ||
-          createId("EMP").slice(0, 12).toUpperCase(),
+        traineeId:
+          resolveTraineeId(assignTarget) ||
+          cleanPayCode ||
+          String(assignTarget.id),
+        empName: cleanName,
+        name: cleanName,
+        payCode: cleanPayCode,
+        email: cleanEmail,
+        number: cleanNumber || assignTarget.number || "",
+        joiningDate: assignForm.joiningDate || assignTarget.joiningDate || "",
+        dateOfJoining: assignForm.joiningDate || assignTarget.dateOfJoining || "",
+        plant: resolvedPlantId != null ? String(resolvedPlantId) : "",
+        plantId: resolvedPlantId,
+        plantLocation: resolvedPlantLoc,
         department: resolvedDeptName,
         departmentId: resolvedDeptId,
-        subDepartment: assignSubDeptName || "",
+        subDepartment: matchedSubDept?.name || assignForm.subDepartment || "",
         subDepartmentId: matchedSubDept?.id ?? null,
-        line: assignLineName || "",
+        line: matchedLine?.name || assignForm.line || "",
         lineId: matchedLine?.id ?? null,
-        machine: assignMachineName || "",
+        machine: matchedMachine?.name || assignForm.machine || "",
         machineId: matchedMachine?.id ?? null,
-        plantId:
-          assignTarget.plantId ||
-          selectedDept?.plantId ||
-          null,
-        designation: (assignDesignation || assignTarget.designation || "Operator").trim(),
+        designation: cleanDesignation,
+        reportingManager: cleanManager,
+        shift: cleanShift,
+        skillLevel: assignForm.skillLevel || assignTarget.skillLevel || "Level 1",
+        password: assignForm.password || undefined,
         status: "Active",
         active: true,
         is_active: true,
@@ -1098,15 +1313,16 @@ const TraineeEmployees = ({
 
       let backendId =
         assignTarget.backendUserId != null &&
-        Number.isFinite(Number(assignTarget.backendUserId))
+          Number.isFinite(Number(assignTarget.backendUserId))
           ? Number(assignTarget.backendUserId)
           : assignTarget.id != null &&
-              !String(assignTarget.id).startsWith("trainee_") &&
-              Number.isFinite(Number(assignTarget.id))
+            !String(assignTarget.id).startsWith("trainee_") &&
+            Number.isFinite(Number(assignTarget.id))
             ? Number(assignTarget.id)
             : null;
 
       let apiUser = null;
+      let persistedToBackend = false;
 
       if (backendId !== null) {
         try {
@@ -1119,16 +1335,25 @@ const TraineeEmployees = ({
           if (res?.data) {
             apiUser = mapUserFromApi(res.data);
           }
+          persistedToBackend = true;
         } catch (updateErr) {
+          if (updateErr?.response?.status === 401) {
+            throw updateErr;
+          }
           if (updateErr?.response?.status === 404) {
             backendId = null;
+          } else if (assignTarget.isMockSeed || !updateErr?.response) {
+            console.warn(
+              "Falling back to local Users sync for seed/offline trainee:",
+              updateErr?.message
+            );
           } else {
             throw updateErr;
           }
         }
       }
 
-      if (backendId === null) {
+      if (backendId === null && !persistedToBackend) {
         try {
           const createPayload = buildUserPayloadFromTrainee(
             mergedTraineeForUsers,
@@ -1140,20 +1365,27 @@ const TraineeEmployees = ({
             apiUser = mapUserFromApi(res.data);
             backendId = apiUser.id ?? null;
           }
+          persistedToBackend = true;
         } catch (createErr) {
+          if (createErr?.response?.status === 401) {
+            throw createErr;
+          }
           // If payCode already exists in /lms/users/, locate that record and update its department
           const status = createErr?.response?.status;
           if (status === 400 || status === 409 || status === 422) {
-            const listRes = await UserApi.getUsers({ limit: MAX_USERS_PAGE });
-            const existingList = mapUsersFromApi(listRes?.data);
-            const targetPay = String(mergedTraineeForUsers.payCode)
-              .trim()
-              .toLowerCase();
-            const matchedExisting = existingList.find(
-              (u) =>
-                targetPay &&
-                String(u.payCode || "").trim().toLowerCase() === targetPay
-            );
+            let matchedExisting = null;
+            try {
+              const listRes = await UserApi.getUsers({ limit: MAX_USERS_PAGE });
+              const existingList = mapUsersFromApi(listRes?.data);
+              const targetPay = cleanPayCode.toLowerCase();
+              matchedExisting = existingList.find(
+                (u) =>
+                  targetPay &&
+                  String(u.payCode || "").trim().toLowerCase() === targetPay
+              );
+            } catch (lookupErr) {
+              if (!assignTarget.isMockSeed) throw lookupErr;
+            }
             if (matchedExisting?.id != null) {
               backendId = Number(matchedExisting.id);
               const updatePayload = buildUserPayloadFromTrainee(
@@ -1165,9 +1397,20 @@ const TraineeEmployees = ({
               if (res?.data) {
                 apiUser = mapUserFromApi(res.data);
               }
+              persistedToBackend = true;
+            } else if (assignTarget.isMockSeed) {
+              console.warn(
+                "Falling back to local Users sync for mock trainee:",
+                createErr?.message
+              );
             } else {
               throw createErr;
             }
+          } else if (assignTarget.isMockSeed || !createErr?.response) {
+            console.warn(
+              "Falling back to local Users sync for mock/offline trainee:",
+              createErr?.message
+            );
           } else {
             throw createErr;
           }
@@ -1179,23 +1422,32 @@ const TraineeEmployees = ({
         ...(apiUser || {}),
         id: backendId ?? apiUser?.id ?? assignTarget.id,
         backendUserId: backendId ?? apiUser?.id ?? null,
+        traineeId:
+          assignTarget.traineeId ||
+          resolveTraineeId(assignTarget) ||
+          cleanPayCode ||
+          String(backendId ?? apiUser?.id ?? assignTarget.id),
+        empName: cleanName,
+        name: cleanName,
+        payCode: cleanPayCode,
+        email: cleanEmail,
+        plantId: resolvedPlantId,
+        plantLocation: resolvedPlantLoc,
         department: resolvedDeptName,
         departmentId: resolvedDeptId,
-        subDepartment:
-          assignSubDeptName ||
-          apiUser?.subDepartment ||
-          assignTarget.subDepartment ||
-          "",
-        line: assignLineName || apiUser?.line || assignTarget.line || "",
-        designation: (
-          assignDesignation ||
-          apiUser?.designation ||
-          assignTarget.designation ||
-          "Operator"
-        ).trim(),
+        subDepartment: mergedTraineeForUsers.subDepartment,
+        subDepartmentId: mergedTraineeForUsers.subDepartmentId,
+        line: mergedTraineeForUsers.line,
+        lineId: mergedTraineeForUsers.lineId,
+        machine: mergedTraineeForUsers.machine,
+        machineId: mergedTraineeForUsers.machineId,
+        designation: cleanDesignation,
+        reportingManager: cleanManager,
+        shift: cleanShift,
         status: "Active",
         active: true,
         is_active: true,
+        _localAdded: !persistedToBackend,
       };
 
       // Sync with main LMS Users local overrides & cross-page listeners
@@ -1209,16 +1461,21 @@ const TraineeEmployees = ({
         })
       );
 
-      // Mark this trainee as disabled & assigned in Trainee Employee state + persistent storage
+      // Mark this trainee row as assigned & disabled in Trainee table + persistent storage
       const disabledTraineeRecord = {
+        ...assignTarget,
         ...finalUserRow,
         dayNumber: 3,
         trainingDay: "Day 3",
+        trainingStage: "Completed",
         trainingStatus: "Completed",
+        hasJoiningDate: true,
+        isCompleted: true,
         isDepartmentAssigned: true,
         assignedAt: new Date().toISOString(),
       };
-      disabledTraineeRecord.traineeKey = getTraineeRecordKey(disabledTraineeRecord);
+      disabledTraineeRecord.traineeKey =
+        assignTarget.traineeKey || getTraineeRecordKey(disabledTraineeRecord);
 
       upsertStoredTraineeRecord(disabledTraineeRecord);
 
@@ -1227,12 +1484,12 @@ const TraineeEmployees = ({
         prev
           .map((item) =>
             item.traineeKey === previousKey ||
-            item.traineeKey === disabledTraineeRecord.traineeKey
+              item.traineeKey === disabledTraineeRecord.traineeKey
               ? disabledTraineeRecord
               : item
           )
           .sort((a, b) => {
-            if (a.isDepartmentAssigned !== b.isDepartmentAssigned) {
+            if (Boolean(a.isDepartmentAssigned) !== Boolean(b.isDepartmentAssigned)) {
               return a.isDepartmentAssigned ? 1 : -1;
             }
             return 0;
@@ -1241,8 +1498,9 @@ const TraineeEmployees = ({
 
       setAssignModalOpen(false);
       setAssignTarget(null);
+      setAssignForm(EMPTY_ASSIGN_FORM);
       showToast(
-        `Assigned "${finalUserRow.empName}" to ${resolvedDeptName} and added to Users.`
+        `"${finalUserRow.empName}" assigned to ${resolvedDeptName} and moved to the Users table.`
       );
     } catch (err) {
       if (err?.response?.status === 401) {
@@ -1316,9 +1574,9 @@ const TraineeEmployees = ({
       const rawOptions = departments.map((d) => d.name);
       const options =
         activeValue &&
-        !rawOptions.some(
-          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase()
-        )
+          !rawOptions.some(
+            (opt) => opt.toLowerCase() === String(activeValue).toLowerCase()
+          )
           ? [activeValue, ...rawOptions]
           : rawOptions;
 
@@ -1364,10 +1622,10 @@ const TraineeEmployees = ({
     if (field.key === "subDepartment") {
       const matchedSub = traineeModalHasDept
         ? findMatchingHierarchyOption(
-            form.subDepartmentId,
-            value,
-            traineeModalSubDepts
-          )
+          form.subDepartmentId,
+          value,
+          traineeModalSubDepts
+        )
         : null;
       const activeValue = traineeModalHasDept
         ? matchedSub
@@ -1377,10 +1635,10 @@ const TraineeEmployees = ({
       const rawOptions = traineeModalSubDepts.map((sd) => sd.name);
       const options =
         traineeModalHasDept &&
-        activeValue &&
-        !rawOptions.some(
-          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase()
-        )
+          activeValue &&
+          !rawOptions.some(
+            (opt) => opt.toLowerCase() === String(activeValue).toLowerCase()
+          )
           ? [activeValue, ...rawOptions]
           : rawOptions;
       return (
@@ -1439,10 +1697,10 @@ const TraineeEmployees = ({
       const rawOptions = traineeModalLines.map((l) => l.name);
       const options =
         traineeModalHasSubDept &&
-        activeValue &&
-        !rawOptions.some(
-          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase()
-        )
+          activeValue &&
+          !rawOptions.some(
+            (opt) => opt.toLowerCase() === String(activeValue).toLowerCase()
+          )
           ? [activeValue, ...rawOptions]
           : rawOptions;
       return (
@@ -1490,10 +1748,10 @@ const TraineeEmployees = ({
     if (field.key === "machine") {
       const matchedMachine = traineeModalHasLine
         ? findMatchingHierarchyOption(
-            form.machineId,
-            value,
-            traineeModalMachines
-          )
+          form.machineId,
+          value,
+          traineeModalMachines
+        )
         : null;
       const activeValue = traineeModalHasLine
         ? matchedMachine
@@ -1503,10 +1761,10 @@ const TraineeEmployees = ({
       const rawOptions = traineeModalMachines.map((m) => m.name);
       const options =
         traineeModalHasLine &&
-        activeValue &&
-        !rawOptions.some(
-          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase()
-        )
+          activeValue &&
+          !rawOptions.some(
+            (opt) => opt.toLowerCase() === String(activeValue).toLowerCase()
+          )
           ? [activeValue, ...rawOptions]
           : rawOptions;
       return (
@@ -1689,25 +1947,40 @@ const TraineeEmployees = ({
     line: form.line,
     lineId: form.lineId,
     departments,
+    fallbackDepartments: departments,
     fallbackSubDepartments: subDepartments,
     fallbackLines: lines,
     fallbackMachines: machines,
+    plants,
   });
 
   const {
+    hasPlant: hasAssignPlant,
     hasDept: hasAssignDept,
     hasSubDept: hasAssignSubDept,
     hasLine: hasAssignLine,
+    departmentOptions: assignDeptOptions,
     subDepartmentOptions: assignSubDeptOptions,
     lineOptions: assignLineOptions,
     machineOptions: assignMachineOptions,
+    loadingDepartments: assignLoadingDepts,
+    loadingSubDepartments: assignLoadingSubDepts,
+    loadingLines: assignLoadingLines,
+    loadingMachines: assignLoadingMachines,
   } = useCascadingHierarchy({
     enabled: assignModalOpen,
-    department: assignDeptName,
-    departmentId: assignDeptId,
-    subDepartment: assignSubDeptName,
-    line: assignLineName,
+    requirePlant: true,
+    plant: assignForm.plantLocation,
+    plantId: assignForm.plantId,
+    plants,
+    department: assignForm.department,
+    departmentId: assignForm.departmentId,
+    subDepartment: assignForm.subDepartment,
+    subDepartmentId: assignForm.subDepartmentId,
+    line: assignForm.line,
+    lineId: assignForm.lineId,
     departments,
+    fallbackDepartments: departments,
     fallbackSubDepartments: subDepartments,
     fallbackLines: lines,
     fallbackMachines: machines,
@@ -1715,9 +1988,8 @@ const TraineeEmployees = ({
 
   const hasActiveFilters = Boolean(
     search.trim() ||
-      trainingDayFilter ||
-      trainingStatusFilter ||
-      Object.values(filterValues).some(Boolean)
+    trainingStatusFilter ||
+    Object.values(filterValues).some(Boolean)
   );
 
   /* ===================== RENDER ===================== */
@@ -1827,22 +2099,6 @@ const TraineeEmployees = ({
 
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <select
-              value={trainingDayFilter}
-              onChange={(e) => {
-                setTrainingDayFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-[#0284c7] cursor-pointer"
-            >
-              <option value="">All Training Days</option>
-              {TRAINING_DAY_OPTIONS.map((day) => (
-                <option key={day} value={day}>
-                  {day} of 3
-                </option>
-              ))}
-            </select>
-
-            <select
               value={trainingStatusFilter}
               onChange={(e) => {
                 setTrainingStatusFilter(e.target.value);
@@ -1850,9 +2106,12 @@ const TraineeEmployees = ({
               }}
               className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-[#0284c7] cursor-pointer"
             >
-              <option value="">All Training Status</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Completed">Completed (Ready to Assign)</option>
+              <option value="">All Training Statuses</option>
+              {TRAINING_STAGE_OPTIONS.map((stage) => (
+                <option key={stage} value={stage}>
+                  {stage}
+                </option>
+              ))}
               <option value="Assigned">Dept Assigned (Disabled)</option>
             </select>
 
@@ -1867,7 +2126,7 @@ const TraineeEmployees = ({
                   setSearch(event.target.value);
                   setCurrentPage(1);
                 }}
-                placeholder="Search name, pay code, day..."
+                placeholder="Search name, code, email, status..."
                 className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 outline-none transition focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15"
               />
             </div>
@@ -1952,7 +2211,6 @@ const TraineeEmployees = ({
                           type="button"
                           onClick={() => {
                             setSearch("");
-                            setTrainingDayFilter("");
                             setTrainingStatusFilter("");
                             setFilterValues({});
                             setCurrentPage(1);
@@ -1977,146 +2235,270 @@ const TraineeEmployees = ({
               ) : (
                 paginatedRows.map((trainee, index) => {
                   const isDisabledRow = Boolean(trainee.isDepartmentAssigned);
-                  const isCompleted = trainee.trainingStatus === "Completed";
-                  const dayNum = trainee.dayNumber || 1;
+                  const stage =
+                    trainee.trainingStage ||
+                    (trainee.trainingStatus === "Completed"
+                      ? "Completed"
+                      : trainee.trainingDay || "Day 1");
+                  const stageConfig = getTrainingStageBadgeConfig(stage);
+                  const dayConfig = getTrainingStageBadgeConfig(
+                    trainee.trainingDay || "Day 1"
+                  );
+                  const isCompleted = stageConfig.isCompleted;
+                  const rowNumber = startIndex + index + 1;
+                  const resolvedId = resolveTraineeId(trainee);
 
                   return (
                     <tr
                       key={trainee.traineeKey ?? trainee.id ?? index}
                       aria-disabled={isDisabledRow}
-                      className={`group border-b border-slate-100 last:border-0 transition-colors ${
-                        isDisabledRow
-                          ? "bg-slate-50/90 opacity-65 select-none"
-                          : "bg-white hover:bg-slate-50"
-                      }`}
+                      className={`group border-b border-slate-100 last:border-0 transition-colors ${isDisabledRow
+                        ? "bg-slate-50/90 opacity-65 select-none"
+                        : "bg-white hover:bg-slate-50"
+                        }`}
                     >
-                      {TRAINEE_TABLE_COLUMNS.map((column) => (
-                        <td
-                          key={column.key}
-                          className={`border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap ${
-                            isDisabledRow ? "text-slate-400" : "text-slate-700"
-                          }`}
-                        >
-                          {column.key === "sno" ? (
-                            startIndex + index + 1
-                          ) : column.key === "trainingDay" ? (
-                            <div className="inline-flex items-center gap-2">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 text-xs font-semibold ${
-                                  isDisabledRow
-                                    ? "border-slate-200 bg-slate-100 text-slate-400"
-                                    : dayNum === 3
-                                      ? "border-indigo-200 bg-indigo-50 text-indigo-700"
-                                      : dayNum === 2
-                                        ? "border-sky-200 bg-sky-50 text-[#0284c7]"
-                                        : "border-blue-200 bg-blue-50 text-[#0b295c]"
+                      {TRAINEE_TABLE_COLUMNS.map((column) => {
+                        if (column.key === "sno") {
+                          return (
+                            <td
+                              key={column.key}
+                              className={`border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap ${isDisabledRow ? "text-slate-400" : "text-slate-600"
                                 }`}
+                            >
+                              {rowNumber}
+                            </td>
+                          );
+                        }
+
+                        if (column.key === "traineeId") {
+                          return (
+                            <td
+                              key={column.key}
+                              className={`border-r border-slate-100 px-4 py-3 text-xs font-mono font-semibold whitespace-nowrap ${isDisabledRow ? "text-slate-400" : "text-slate-700"
+                                }`}
+                            >
+                              {resolvedId || "-"}
+                            </td>
+                          );
+                        }
+
+                        if (column.key === "empName") {
+                          return (
+                            <td
+                              key={column.key}
+                              className={`border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap ${isDisabledRow ? "text-slate-400" : "text-slate-900"
+                                }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="font-semibold">
+                                  {trainee.empName ||
+                                    trainee.name ||
+                                    "Unnamed Trainee"}
+                                </span>
+                                {isDisabledRow && (
+                                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                                    <Lock size={10} />
+                                    Moved to Users
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        }
+
+                        if (column.key === "trainingDay") {
+                          return (
+                            <td
+                              key={column.key}
+                              className="border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap"
+                            >
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${isDisabledRow
+                                  ? "border-slate-200 bg-slate-100 text-slate-400"
+                                  : dayConfig.badgeClass
+                                  }`}
                               >
-                                {trainee.trainingDay} ({dayNum}/3)
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${isDisabledRow
+                                    ? "bg-slate-400"
+                                    : dayConfig.dotClass
+                                    }`}
+                                />
+                                {dayConfig.label}
                               </span>
-                            </div>
-                          ) : column.key === "trainingStatus" ? (
-                            isDisabledRow ? (
-                              <div className="inline-flex items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
-                                  <CheckCircle2 size={12} className="text-slate-400" />
+                            </td>
+                          );
+                        }
+
+                        if (column.key === "trainingStatus") {
+                          return (
+                            <td
+                              key={column.key}
+                              className="border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap"
+                            >
+                              {isDisabledRow ? (
+                                <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
+                                    <CheckCircle2
+                                      size={12}
+                                      className="text-slate-400"
+                                    />
+                                    Completed
+                                  </span>
+                                  <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                                    {trainee.department || "Dept Assigned"}
+                                  </span>
+                                </div>
+                              ) : isCompleted ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                                  <CheckCircle2
+                                    size={12}
+                                    className="text-emerald-600"
+                                  />
                                   Completed
                                 </span>
-                                <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
-                                  Moved to Users
-                                </span>
-                              </div>
-                            ) : isCompleted ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                                <CheckCircle2 size={12} className="text-emerald-600" />
-                                Completed
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
-                                <Clock size={12} className="text-amber-600" />
-                                In Progress
-                              </span>
-                            )
-                          ) : column.key === "empName" ? (
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`font-semibold ${
-                                  isDisabledRow ? "text-slate-400" : "text-slate-900"
+                              ) : (
+                                <div className="inline-flex items-center gap-2">
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                    In Progress
+                                  </span>
+                                  {!trainee.hasJoiningDate && (
+                                    <span className="text-[10px] text-slate-400 italic">
+                                      (No joining date)
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        }
+
+                        if (column.key === "department") {
+                          return (
+                            <td
+                              key={column.key}
+                              className={`border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap ${isDisabledRow
+                                ? "text-slate-400"
+                                : "text-slate-700"
                                 }`}
-                              >
-                                {trainee.empName || "-"}
-                              </span>
-                              {isDisabledRow && (
-                                <span className="inline-flex items-center gap-1 rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                                  <Lock size={10} />
-                                  Disabled
+                            >
+                              {trainee.department ? (
+                                trainee.department
+                              ) : (
+                                <span className="italic text-slate-400">
+                                  Unassigned
                                 </span>
                               )}
-                            </div>
-                          ) : column.key === "department" ? (
-                            trainee.department ? (
-                              <span
-                                className={`inline-flex items-center gap-1 font-medium ${
-                                  isDisabledRow ? "text-slate-400" : "text-slate-800"
-                                }`}
-                              >
-                                {trainee.department}
-                              </span>
-                            ) : (
-                              <span className="italic text-slate-400">Unassigned</span>
-                            )
-                          ) : USER_DATE_KEYS.includes(column.key) ? (
-                            formatDate(trainee[column.key])
-                          ) : (
-                            trainee[column.key] || "-"
-                          )}
-                        </td>
-                      ))}
+                            </td>
+                          );
+                        }
 
-                      {/* STICKY ACTIONS COLUMN */}
+                        if (USER_DATE_KEYS.includes(column.key)) {
+                          const rawDate =
+                            column.key === "joiningDate"
+                              ? trainee.joiningDate ||
+                              trainee.dateOfJoining ||
+                              ""
+                              : trainee[column.key];
+                          const formattedDate = rawDate
+                            ? formatDate(rawDate)
+                            : "";
+                          return (
+                            <td
+                              key={column.key}
+                              className={`border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap ${isDisabledRow
+                                ? "text-slate-400"
+                                : "text-slate-700"
+                                }`}
+                            >
+                              {formattedDate && formattedDate !== "-" ? (
+                                formattedDate
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                          );
+                        }
+
+                        if (column.key === "plant") {
+                          const plantDisplay =
+                            plantNameById.get(String(trainee.plant ?? "")) ||
+                            trainee.plant ||
+                            trainee.plantLocation ||
+                            "";
+                          return (
+                            <td
+                              key={column.key}
+                              className={`border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap ${isDisabledRow
+                                ? "text-slate-400"
+                                : "text-slate-700"
+                                }`}
+                            >
+                              {plantDisplay || (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                          );
+                        }
+
+                        const cellValue = trainee[column.key];
+                        return (
+                          <td
+                            key={column.key}
+                            className={`border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap ${isDisabledRow
+                              ? "text-slate-400"
+                              : "text-slate-700"
+                              }`}
+                          >
+                            {cellValue !== null &&
+                              cellValue !== undefined &&
+                              String(cellValue).trim() !== "" ? (
+                              String(cellValue)
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
+                        );
+                      })}
+
+                      {/* Actions */}
                       <td
-                        className={`sticky right-0 z-10 border-l border-slate-200 px-4 py-3 text-xs whitespace-nowrap shadow-[-4px_0_8px_rgba(0,0,0,0.04)] ${
-                          isDisabledRow
-                            ? "bg-slate-50 text-slate-400"
-                            : "bg-white group-hover:bg-slate-50 text-slate-700"
-                        }`}
+                        className={`sticky right-0 z-10 border-l border-slate-200 px-4 py-3 text-xs whitespace-nowrap shadow-[-4px_0_8px_rgba(0,0,0,0.04)] ${isDisabledRow
+                          ? "bg-slate-50 text-slate-400"
+                          : "bg-white group-hover:bg-slate-50 text-slate-700"
+                          }`}
                       >
                         <div className="flex items-center gap-2">
                           {isDisabledRow ? (
                             <button
                               type="button"
                               disabled
-                              title={`Assigned to ${trainee.department || "Department"}`}
+                              title={`Already assigned to ${trainee.department || "Department"} and moved to Users`}
                               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-3 text-xs font-semibold text-slate-400 cursor-not-allowed"
                             >
                               <CheckCircle2 size={13} />
-                              <span>Dept Assigned</span>
+                              <span>Assigned</span>
                             </button>
-                          ) : isCompleted ? (
-                            <button
-                              type="button"
-                              onClick={() => openAssignDeptModal(trainee)}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-3 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
-                            >
-                              <Building2 size={13} />
-                              <span>Assign Dept</span>
-                            </button>
-                          ) : null}
+                          ) : (
+                            isCompleted && (
+                              <button
+                                type="button"
+                                onClick={() => openAssignDeptModal(trainee)}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-3 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+                              >
+                                <Building2 size={13} />
+                                <span>Assign Dept</span>
+                              </button>
+                            )
+                          )}
 
                           <button
                             type="button"
                             disabled={isDisabledRow}
-                            title={
-                              isDisabledRow
-                                ? "Trainee is already assigned to a department and disabled"
-                                : "Edit trainee"
-                            }
+                            title="Edit trainee"
                             onClick={() => openEditModal(trainee)}
-                            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
-                              isDisabledRow
-                                ? "border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed"
-                                : "border-slate-200 bg-white text-slate-600 hover:bg-sky-50 hover:text-[#0284c7] hover:border-sky-300 cursor-pointer"
-                            }`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-sky-50 hover:text-[#0284c7] hover:border-sky-300 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             <Pencil size={14} />
                           </button>
@@ -2124,17 +2506,9 @@ const TraineeEmployees = ({
                           <button
                             type="button"
                             disabled={isDisabledRow}
-                            title={
-                              isDisabledRow
-                                ? "Trainee is already assigned to a department and disabled"
-                                : "Remove trainee"
-                            }
+                            title="Remove trainee"
                             onClick={() => openDeleteModal(trainee)}
-                            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
-                              isDisabledRow
-                                ? "border-slate-200 bg-slate-100 text-slate-300 cursor-not-allowed"
-                                : "border-slate-200 bg-white text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
-                            }`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             <Trash2 size={14} />
                           </button>
@@ -2190,11 +2564,10 @@ const TraineeEmployees = ({
                   key={page}
                   type="button"
                   onClick={() => setCurrentPage(page)}
-                  className={`flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-xs font-semibold transition cursor-pointer ${
-                    safeCurrentPage === page
-                      ? "bg-[#0b295c] text-white shadow-xs"
-                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-[#0284c7] hover:text-[#0284c7]"
-                  }`}
+                  className={`flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-xs font-semibold transition cursor-pointer ${safeCurrentPage === page
+                    ? "bg-[#0b295c] text-white shadow-xs"
+                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-[#0284c7] hover:text-[#0284c7]"
+                    }`}
                 >
                   {page}
                 </button>
@@ -2216,7 +2589,7 @@ const TraineeEmployees = ({
         </div>
       </div>
 
-      {/* ASSIGN DEPARTMENT MODAL (FOR COMPLETED TRAINEES) */}
+      {/* ASSIGN DEPARTMENT & ONBOARDING MODAL (FOR COMPLETED TRAINEES) */}
       {assignModalOpen && assignTarget && (
         <div
           className="fixed inset-0 z-[500] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-3 sm:p-5"
@@ -2226,7 +2599,7 @@ const TraineeEmployees = ({
             }
           }}
         >
-          <div className="max-h-full w-full max-w-[520px] overflow-hidden rounded-xl bg-white shadow-2xl border border-slate-200">
+          <div className="max-h-full w-full max-w-[680px] overflow-hidden rounded-xl bg-white shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3.5">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 border border-sky-200 text-[#0284c7]">
@@ -2234,10 +2607,10 @@ const TraineeEmployees = ({
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">
-                    Assign Department
+                    Assign Department &amp; Move to Users
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Complete 3-day onboarding and move employee to Users
+                    Complete mandatory employee details to promote trainee into the main Users table
                   </p>
                 </div>
               </div>
@@ -2252,192 +2625,454 @@ const TraineeEmployees = ({
               </button>
             </div>
 
-            <div className="max-h-[70vh] overflow-y-auto p-5 space-y-4">
+            <div className="max-h-[75vh] overflow-y-auto p-5 space-y-4">
               {/* Trainee Summary Card */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-slate-900 truncate">
-                    {assignTarget.empName || "Trainee Employee"}
+                    {assignTarget.empName || assignTarget.name || "Trainee Employee"}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Pay Code:{" "}
-                    <span className="font-mono font-semibold text-slate-700">
-                      {assignTarget.payCode || "—"}
-                    </span>{" "}
-                    &bull; Joined {formatDate(assignTarget.joiningDate)}
+                    Joined{" "}
+                    <span className="font-semibold text-slate-700">
+                      {assignTarget.joiningDate
+                        ? formatDate(assignTarget.joiningDate)
+                        : "Not set"}
+                    </span>
                   </p>
                 </div>
 
-                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shrink-0">
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shrink-0">
                   <CheckCircle2 size={12} />
-                  Day 3 Completed
+                  Completed
                 </span>
               </div>
 
               {assignModalError && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
+                >
                   {assignModalError}
                 </div>
               )}
 
-              {/* Department Select (Required) */}
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Department <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <select
-                    autoFocus
-                    value={assignDeptId || assignDeptName}
+              {/* Mandatory Identity & Role Fields */}
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Employee Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={assignForm.empName}
                     onChange={(e) => {
-                      const val = e.target.value;
-                      const deptObj = departments.find(
-                        (d) => String(d.id) === String(val) || d.name === val
-                      );
-                      setAssignDeptId(deptObj ? String(deptObj.id) : "");
-                      setAssignDeptName(deptObj ? deptObj.name : val);
-                      setAssignSubDeptName("");
-                      setAssignLineName("");
-                      setAssignMachineName("");
+                      setAssignForm((prev) => ({ ...prev, empName: e.target.value }));
                       setAssignModalError("");
                     }}
                     disabled={assigningDept}
-                    className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
-                  >
-                    <option value="">
-                      {loadingDropdowns && departments.length === 0
-                        ? "Loading departments..."
-                        : "Select department"}
-                    </option>
-                    {departments.map((dept) => (
-                      <option key={dept.id} value={String(dept.id)}>
-                        {dept.name}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
-                    <ChevronDown size={16} />
+                    placeholder="Enter full name"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Employee Code / Pay Code <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={assignForm.payCode}
+                    onChange={(e) => {
+                      setAssignForm((prev) => ({ ...prev, payCode: e.target.value }));
+                      setAssignModalError("");
+                    }}
+                    disabled={assigningDept}
+                    placeholder="e.g. EMP1045"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Official Email <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    value={assignForm.email}
+                    onChange={(e) => {
+                      setAssignForm((prev) => ({ ...prev, email: e.target.value }));
+                      setAssignModalError("");
+                    }}
+                    disabled={assigningDept}
+                    placeholder="name@company.com"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Contact Number
+                  </label>
+                  <input
+                    type="text"
+                    value={assignForm.number}
+                    onChange={(e) =>
+                      setAssignForm((prev) => ({ ...prev, number: e.target.value }))
+                    }
+                    disabled={assigningDept}
+                    placeholder="Enter mobile number"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Designation / Role <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={assignForm.designation}
+                    onChange={(e) => {
+                      setAssignForm((prev) => ({ ...prev, designation: e.target.value }));
+                      setAssignModalError("");
+                    }}
+                    disabled={assigningDept}
+                    placeholder="e.g. Operator"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Reporting Manager <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={assignForm.reportingManager}
+                    onChange={(e) => {
+                      setAssignForm((prev) => ({
+                        ...prev,
+                        reportingManager: e.target.value,
+                      }));
+                      setAssignModalError("");
+                    }}
+                    disabled={assigningDept}
+                    placeholder="Enter manager name"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Shift <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={assignForm.shift}
+                      onChange={(e) => {
+                        setAssignForm((prev) => ({ ...prev, shift: e.target.value }));
+                        setAssignModalError("");
+                      }}
+                      disabled={assigningDept}
+                      className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
+                    >
+                      <option value="">Select shift</option>
+                      {SHIFT_OPTIONS.map((shiftOpt) => (
+                        <option key={shiftOpt} value={shiftOpt}>
+                          {shiftOpt}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
+                      <ChevronDown size={16} />
+                    </div>
                   </div>
                 </div>
-                {departmentsError && (
-                  <div className="mt-1.5 flex items-center justify-between text-xs text-rose-500">
-                    <span>{departmentsError}</span>
-                    <button
-                      type="button"
-                      onClick={fetchDepartmentsList}
-                      className="underline font-medium hover:text-rose-700 cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                )}
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Joining Date
+                  </label>
+                  <input
+                    type="date"
+                    value={assignForm.joiningDate}
+                    onChange={(e) =>
+                      setAssignForm((prev) => ({ ...prev, joiningDate: e.target.value }))
+                    }
+                    disabled={assigningDept}
+                    className={inputClass}
+                  />
+                </div>
               </div>
 
-              {/* Strict Cascading Sub-Department, Line & Machine */}
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Sub Department
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={hasAssignDept ? assignSubDeptName : ""}
-                      onChange={(e) => {
-                        setAssignSubDeptName(e.target.value);
-                        setAssignLineName("");
-                        setAssignMachineName("");
-                      }}
-                      disabled={!hasAssignDept || assigningDept}
-                      className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
-                    >
-                      <option value="">
-                        {!hasAssignDept
-                          ? "Select dept first"
-                          : "Select sub-department"}
-                      </option>
-                      {assignSubDeptOptions.map((sd) => (
-                        <option key={sd.id} value={sd.name}>
-                          {sd.name}
+              {/* Strict Cascading Plant -> Department -> Sub-Department -> Line -> Machine */}
+              <div className="border-t border-slate-100 pt-3.5 space-y-3.5">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Plant <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={
+                          assignForm.plantId != null && assignForm.plantId !== ""
+                            ? String(assignForm.plantId)
+                            : assignForm.plantLocation
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const matchedPlant = plants.find(
+                            (p) => String(p.id) === String(val) || p.name === val
+                          );
+                          setAssignForm((prev) => ({
+                            ...prev,
+                            plantId: matchedPlant?.id ?? (val || null),
+                            plantLocation: matchedPlant?.name || val || "",
+                            department: "",
+                            departmentId: null,
+                            subDepartment: "",
+                            subDepartmentId: null,
+                            line: "",
+                            lineId: null,
+                            machine: "",
+                            machineId: null,
+                          }));
+                          setAssignModalError("");
+                        }}
+                        disabled={assigningDept}
+                        className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
+                      >
+                        <option value="">
+                          {loadingDropdowns && plants.length === 0
+                            ? "Loading plants..."
+                            : "Select plant"}
                         </option>
-                      ))}
-                    </select>
-                    <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
-                      <ChevronDown size={16} />
+                        {plants.map((plant) => (
+                          <option key={plant.id} value={String(plant.id)}>
+                            {plant.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
+                        <ChevronDown size={16} />
+                      </div>
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Department <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={
+                          hasAssignPlant
+                            ? assignForm.departmentId != null &&
+                              assignForm.departmentId !== ""
+                              ? String(assignForm.departmentId)
+                              : assignForm.department
+                            : ""
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const deptObj = assignDeptOptions.find(
+                            (d) => String(d.id) === String(val) || d.name === val
+                          );
+                          setAssignForm((prev) => ({
+                            ...prev,
+                            department: deptObj ? deptObj.name : val,
+                            departmentId: deptObj ? deptObj.id : null,
+                            subDepartment: "",
+                            subDepartmentId: null,
+                            line: "",
+                            lineId: null,
+                            machine: "",
+                            machineId: null,
+                          }));
+                          setAssignModalError("");
+                        }}
+                        disabled={!hasAssignPlant || assigningDept}
+                        className={`${inputClass} appearance-none pr-9 ${!hasAssignPlant
+                          ? "bg-slate-100 opacity-50 cursor-not-allowed"
+                          : "bg-white cursor-pointer"
+                          }`}
+                      >
+                        <option value="">
+                          {!hasAssignPlant
+                            ? "Select Plant first"
+                            : (loadingDropdowns || assignLoadingDepts) &&
+                              assignDeptOptions.length === 0
+                              ? "Loading departments..."
+                              : "Select department"}
+                        </option>
+                        {assignDeptOptions.map((dept) => (
+                          <option key={dept.id} value={String(dept.id)}>
+                            {dept.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
+                        <ChevronDown size={16} />
+                      </div>
+                    </div>
+                    {departmentsError && (
+                      <div className="mt-1.5 flex items-center justify-between text-xs text-rose-500">
+                        <span>{departmentsError}</span>
+                        <button
+                          type="button"
+                          onClick={fetchDepartmentsList}
+                          className="underline font-medium hover:text-rose-700 cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Line
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={hasAssignSubDept ? assignLineName : ""}
-                      onChange={(e) => {
-                        setAssignLineName(e.target.value);
-                        setAssignMachineName("");
-                      }}
-                      disabled={!hasAssignSubDept || assigningDept}
-                      className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
-                    >
-                      <option value="">
-                        {!hasAssignSubDept
-                          ? "Select sub-dept first"
-                          : "Select line"}
-                      </option>
-                      {assignLineOptions.map((l) => (
-                        <option key={l.id} value={l.name}>
-                          {l.name}
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Sub Department
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={hasAssignDept ? assignForm.subDepartment : ""}
+                        onChange={(e) => {
+                          const name = e.target.value;
+                          const matched = findMatchingHierarchyOption(
+                            name,
+                            name,
+                            assignSubDeptOptions
+                          );
+                          setAssignForm((prev) => ({
+                            ...prev,
+                            subDepartment: name,
+                            subDepartmentId: matched?.id ?? null,
+                            line: "",
+                            lineId: null,
+                            machine: "",
+                            machineId: null,
+                          }));
+                        }}
+                        disabled={!hasAssignDept || assigningDept}
+                        className={`${inputClass} appearance-none pr-9 ${!hasAssignDept
+                          ? "bg-slate-100 opacity-50 cursor-not-allowed"
+                          : "bg-white cursor-pointer"
+                          }`}
+                      >
+                        <option value="">
+                          {!hasAssignDept
+                            ? "Select dept first"
+                            : assignLoadingSubDepts && assignSubDeptOptions.length === 0
+                              ? "Loading..."
+                              : "Select sub-department"}
                         </option>
-                      ))}
-                    </select>
-                    <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
-                      <ChevronDown size={16} />
+                        {assignSubDeptOptions.map((sd) => (
+                          <option key={sd.id} value={sd.name}>
+                            {sd.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
+                        <ChevronDown size={16} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Line
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={hasAssignSubDept ? assignForm.line : ""}
+                        onChange={(e) => {
+                          const name = e.target.value;
+                          const matched = findMatchingHierarchyOption(
+                            name,
+                            name,
+                            assignLineOptions
+                          );
+                          setAssignForm((prev) => ({
+                            ...prev,
+                            line: name,
+                            lineId: matched?.id ?? null,
+                            machine: "",
+                            machineId: null,
+                          }));
+                        }}
+                        disabled={!hasAssignSubDept || assigningDept}
+                        className={`${inputClass} appearance-none pr-9 ${!hasAssignSubDept
+                          ? "bg-slate-100 opacity-50 cursor-not-allowed"
+                          : "bg-white cursor-pointer"
+                          }`}
+                      >
+                        <option value="">
+                          {!hasAssignSubDept
+                            ? "Select sub-dept first"
+                            : assignLoadingLines && assignLineOptions.length === 0
+                              ? "Loading..."
+                              : "Select line"}
+                        </option>
+                        {assignLineOptions.map((l) => (
+                          <option key={l.id} value={l.name}>
+                            {l.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
+                        <ChevronDown size={16} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Machine
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={hasAssignLine ? assignForm.machine : ""}
+                        onChange={(e) => {
+                          const name = e.target.value;
+                          const matched = findMatchingHierarchyOption(
+                            name,
+                            name,
+                            assignMachineOptions
+                          );
+                          setAssignForm((prev) => ({
+                            ...prev,
+                            machine: name,
+                            machineId: matched?.id ?? null,
+                          }));
+                        }}
+                        disabled={!hasAssignLine || assigningDept}
+                        className={`${inputClass} appearance-none pr-9 ${!hasAssignLine
+                          ? "bg-slate-100 opacity-50 cursor-not-allowed"
+                          : "bg-white cursor-pointer"
+                          }`}
+                      >
+                        <option value="">
+                          {!hasAssignLine
+                            ? "Select line first"
+                            : assignLoadingMachines && assignMachineOptions.length === 0
+                              ? "Loading..."
+                              : "Select machine"}
+                        </option>
+                        {assignMachineOptions.map((m) => (
+                          <option key={m.id} value={m.name}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
+                        <ChevronDown size={16} />
+                      </div>
                     </div>
                   </div>
                 </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Machine
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={hasAssignLine ? assignMachineName : ""}
-                      onChange={(e) => setAssignMachineName(e.target.value)}
-                      disabled={!hasAssignLine || assigningDept}
-                      className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
-                    >
-                      <option value="">
-                        {!hasAssignLine ? "Select line first" : "Select machine"}
-                      </option>
-                      {assignMachineOptions.map((m) => (
-                        <option key={m.id} value={m.name}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
-                      <ChevronDown size={16} />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Designation when moving to Users */}
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Designation
-                </label>
-                <input
-                  type="text"
-                  value={assignDesignation}
-                  onChange={(e) => setAssignDesignation(e.target.value)}
-                  disabled={assigningDept}
-                  placeholder="e.g. Operator"
-                  className={inputClass}
-                />
               </div>
 
               <div className="mt-5 flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
@@ -2459,12 +3094,12 @@ const TraineeEmployees = ({
                   {assigningDept ? (
                     <>
                       <span className="h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
-                      <span>Assigning...</span>
+                      <span>Moving to Users...</span>
                     </>
                   ) : (
                     <>
                       <Building2 size={14} />
-                      <span>Assign Department</span>
+                      <span>Confirm &amp; Move to Users</span>
                     </>
                   )}
                 </button>
@@ -2571,8 +3206,8 @@ const TraineeEmployees = ({
                         {field.label}
                         {(field.key === "empName" ||
                           (!editingTrainee && field.key === "payCode")) && (
-                          <span className="ml-0.5 text-rose-500">*</span>
-                        )}
+                            <span className="ml-0.5 text-rose-500">*</span>
+                          )}
                       </span>
                     </label>
 

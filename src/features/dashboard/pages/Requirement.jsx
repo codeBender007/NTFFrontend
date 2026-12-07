@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ClipboardList,
   CirclePlus,
@@ -9,6 +9,11 @@ import {
   X,
   Check,
   AlertTriangle,
+  RefreshCw,
+  Loader2,
+  AlertCircle,
+  BarChart3,
+  Building2,
 } from 'lucide-react'
 import Navbar from '../components/Navbar.jsx'
 import Sidebar from '../components/Sidebar.jsx'
@@ -18,6 +23,7 @@ import { useSidebar } from '@/contexts/SidebarContext.jsx'
 import { useToast } from '@/hooks/useToast.js'
 import PlantApi from '@/features/lms/services/PlantApi.js'
 import DepartmentApi from '@/features/lms/services/DepartmentApi.js'
+import RequirementApi from '../services/RequirementApi.js'
 import {
   hasHierarchySelection,
   normalizeHierarchyOptions,
@@ -28,15 +34,22 @@ import { useCascadingHierarchy } from '@/hooks/useCascadingHierarchy.js'
 import { DEFAULT_PAGE_SIZE, paginateRows } from '@/utils/paginationUtils.js'
 import {
   REQUIREMENT_MONTHS,
-  loadRequirementRows,
-  saveRequirementRows,
-  upsertRequirementRow,
-  deleteRequirementRow,
+  extractRequirementError,
+  extractRequirementList,
+  normalizeRequirementRecord,
+  normalizeRequirementYears,
+  normalizeRequirementSummary,
+  buildRequirementQueryParams,
+  buildRequirementPayload,
   filterRequirementRows,
 } from '../utils/requirementUtils.js'
 
 const CURRENT_YEAR = new Date().getFullYear()
-const YEAR_OPTIONS = Array.from({ length: 7 }, (_, idx) => CURRENT_YEAR - 2 + idx)
+const DEFAULT_YEAR_OPTIONS = Array.from(
+  { length: 7 },
+  (_, idx) => CURRENT_YEAR - 2 + idx
+)
+const EMPTY_ARRAY = Object.freeze([])
 
 const EMPTY_MODAL_FORM = {
   plant: '',
@@ -55,6 +68,25 @@ const EMPTY_MODAL_FORM = {
   status: 'Active',
 }
 
+const INITIAL_FILTERS = {
+  plant: '',
+  plantName: '',
+  department: '',
+  departmentName: '',
+  subDepartment: '',
+  subDepartmentName: '',
+  line: '',
+  lineName: '',
+  machine: '',
+  machineName: '',
+  shift: '',
+  date: '',
+  fromDate: '',
+  toDate: '',
+  startDate: '',
+  endDate: '',
+}
+
 const modalInputClass =
   'h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none transition focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:opacity-50'
 
@@ -62,30 +94,22 @@ export default function Requirement() {
   const { isCollapsed } = useSidebar()
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
-  // Top Filters state
-  const initialFilters = {
-    plant: '',
-    plantName: '',
-    department: '',
-    subDepartment: '',
-    line: '',
-    machine: '',
-    shift: '',
-    date: '',
-    fromDate: '',
-    toDate: '',
-    startDate: '',
-    endDate: '',
-  }
-  const [filters, setFilters] = useState(initialFilters)
+  // Filter & Search state
+  const [filters, setFilters] = useState(INITIAL_FILTERS)
   const [searchQuery, setSearchQuery] = useState('')
   const [yearFilter, setYearFilter] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
 
-  // Requirement table records persisted to localStorage
-  const [requirementRows, setRequirementRows] = useState(loadRequirementRows)
+  // Live API Requirement matrix, years & summary state
+  const [requirementRows, setRequirementRows] = useState([])
+  const [loadingRequirements, setLoadingRequirements] = useState(true)
+  const [apiError, setApiError] = useState('')
 
-  // Live Plant & Department options from backend API (with fallback to table rows when offline)
+  const [apiYears, setApiYears] = useState([])
+  const [summaryData, setSummaryData] = useState(null)
+  const [loadingSummary, setLoadingSummary] = useState(false)
+
+  // Live Plant & Department options from backend API
   const [apiPlants, setApiPlants] = useState([])
   const [loadingPlants, setLoadingPlants] = useState(false)
   const [apiDepartments, setApiDepartments] = useState([])
@@ -94,36 +118,153 @@ export default function Requirement() {
   // Add / Edit Requirement Modal state
   const [formModalOpen, setFormModalOpen] = useState(false)
   const [editingRow, setEditingRow] = useState(null)
+  const [loadingEditDetail, setLoadingEditDetail] = useState(false)
+  const [submittingModal, setSubmittingModal] = useState(false)
   const [modalForm, setModalForm] = useState(EMPTY_MODAL_FORM)
   const [modalError, setModalError] = useState('')
 
+  // Inline PATCH state (month cell value or status toggle)
+  const [inlineEdit, setInlineEdit] = useState(null) // { rowId, monthKey, value }
+  const [patchingKey, setPatchingKey] = useState(null)
+
   // Delete Confirmation Modal state
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleting, setDeleting] = useState(false)
 
-  // Feedback toast
-  const { showSuccess: showToast } = useToast()
+  // Request sequencing & toast feedback
+  const fetchSeqRef = useRef(0)
+  const { showSuccess, showError } = useToast()
 
-  // Fetch Plants & Departments on mount for modal cascading dropdowns
+  // Memoize API query parameters from top filters & year dropdown
+  const queryParams = useMemo(
+    () =>
+      buildRequirementQueryParams({
+        filters,
+        yearFilter,
+      }),
+    [filters, yearFilter]
+  )
+
+  // Fetch available years via GET /api/v1/dashboard/requirements/years
+  const fetchYears = useCallback(async (signal) => {
+    try {
+      const res = await RequirementApi.getYears(
+        {},
+        signal ? { signal } : {}
+      )
+      if (signal?.aborted) return
+      setApiYears(normalizeRequirementYears(res))
+    } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') {
+        return
+      }
+      console.warn(
+        'Could not load requirement years:',
+        extractRequirementError(err)
+      )
+    }
+  }, [])
+
+  // Fetch requirement rows & summary via GET /dashboard/requirements/ & /dashboard/requirements/summary
+  const fetchRequirementsAndSummary = useCallback(
+    async ({ signal, silentError = false } = {}) => {
+      const seq = ++fetchSeqRef.current
+      setLoadingRequirements(true)
+      setLoadingSummary(true)
+      setApiError('')
+
+      const config = signal ? { signal } : {}
+
+      try {
+        const [listResult, summaryResult] = await Promise.allSettled([
+          RequirementApi.getRequirements(queryParams, config),
+          RequirementApi.getSummary(queryParams, config),
+        ])
+
+        if (signal?.aborted || seq !== fetchSeqRef.current) return
+
+        if (listResult.status === 'rejected') {
+          const reason = listResult.reason
+          if (
+            reason?.name === 'CanceledError' ||
+            reason?.code === 'ERR_CANCELED'
+          ) {
+            return
+          }
+          const errMsg = extractRequirementError(
+            reason,
+            'Failed to load manpower requirements from server.'
+          )
+          setRequirementRows([])
+          setSummaryData(null)
+          setApiError(errMsg)
+          if (!silentError) {
+            showError(errMsg)
+          }
+          return
+        }
+
+        const rawItems = extractRequirementList(listResult.value)
+        const normalizedRows = rawItems
+          .map(normalizeRequirementRecord)
+          .filter(Boolean)
+        setRequirementRows(normalizedRows)
+
+        if (summaryResult.status === 'fulfilled') {
+          setSummaryData(
+            normalizeRequirementSummary(summaryResult.value, normalizedRows)
+          )
+        } else {
+          setSummaryData(normalizeRequirementSummary({}, normalizedRows))
+        }
+      } catch (err) {
+        if (
+          err?.name === 'CanceledError' ||
+          err?.code === 'ERR_CANCELED' ||
+          seq !== fetchSeqRef.current
+        ) {
+          return
+        }
+        const errMsg = extractRequirementError(
+          err,
+          'Failed to load manpower requirements from server.'
+        )
+        setRequirementRows([])
+        setSummaryData(null)
+        setApiError(errMsg)
+        if (!silentError) {
+          showError(errMsg)
+        }
+      } finally {
+        if (!signal?.aborted && seq === fetchSeqRef.current) {
+          setLoadingRequirements(false)
+          setLoadingSummary(false)
+        }
+      }
+    },
+    [queryParams, showError]
+  )
+
+  // Fetch Plants & Departments & available years once on mount
   useEffect(() => {
-    let active = true
-    const loadBaseHierarchy = async () => {
+    const controller = new AbortController()
+    Promise.resolve().then(async () => {
+      if (controller.signal.aborted) return
       setLoadingPlants(true)
       setLoadingDepartments(true)
       try {
         const [plantResult, deptResult] = await Promise.allSettled([
-          PlantApi.getPlants(),
-          DepartmentApi.getDepartments(),
+          PlantApi.getPlants({}, { signal: controller.signal }),
+          DepartmentApi.getDepartments({}, { signal: controller.signal }),
         ])
-        if (!active) return
+        if (controller.signal.aborted) return
 
         if (plantResult.status === 'fulfilled') {
           setApiPlants(
-            normalizeHierarchyOptions(plantResult.value?.data ?? plantResult.value, [
-              'plantLocation',
-              'plantName',
-              'name',
-              'plant_name',
-            ])
+            normalizeHierarchyOptions(
+              plantResult.value?.data ?? plantResult.value,
+              ['plantLocation', 'plantName', 'name', 'plant_name']
+            )
           )
         } else {
           setApiPlants([])
@@ -131,131 +272,53 @@ export default function Requirement() {
 
         if (deptResult.status === 'fulfilled') {
           setApiDepartments(
-            normalizeHierarchyOptions(deptResult.value?.data ?? deptResult.value, [
-              'departmentName',
-              'name',
-              'department_name',
-            ])
+            normalizeHierarchyOptions(
+              deptResult.value?.data ?? deptResult.value,
+              ['departmentName', 'name', 'department_name']
+            )
           )
         } else {
           setApiDepartments([])
         }
       } catch (err) {
-        console.warn('Unable to load plants/departments for Requirement modal:', err)
-        if (active) {
+        console.warn(
+          'Unable to load plants/departments for Requirement modal:',
+          err
+        )
+        if (!controller.signal.aborted) {
           setApiPlants([])
           setApiDepartments([])
         }
       } finally {
-        if (active) {
+        if (!controller.signal.aborted) {
           setLoadingPlants(false)
           setLoadingDepartments(false)
         }
       }
-    }
-    loadBaseHierarchy()
-    return () => {
-      active = false
-    }
-  }, [])
-
-  // Build fallback hierarchy lists from existing rows if backend endpoints are unavailable
-  const fallbackPlants = useMemo(() => {
-    const seen = new Set()
-    const list = []
-    requirementRows.forEach((r) => {
-      const name = String(r.plant || '').trim()
-      if (!name || seen.has(name.toLowerCase())) return
-      seen.add(name.toLowerCase())
-      list.push({ id: r.plantId ?? name, name })
     })
-    return list
-  }, [requirementRows])
 
-  const effectivePlants = apiPlants.length > 0 ? apiPlants : fallbackPlants
-
-  const fallbackDepartments = useMemo(() => {
-    const seen = new Set()
-    const list = []
-    requirementRows.forEach((r) => {
-      const name = String(r.department || '').trim()
-      if (!name || seen.has(name.toLowerCase())) return
-      seen.add(name.toLowerCase())
-      list.push({
-        id: r.departmentId ?? name,
-        name,
-        plantId: r.plantId ?? r.plant ?? undefined,
-        plantName: r.plant || undefined,
-      })
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        fetchYears(controller.signal)
+      }
     })
-    return list
-  }, [requirementRows])
 
-  const effectiveDepartments =
-    apiDepartments.length > 0 ? apiDepartments : fallbackDepartments
+    return () => controller.abort()
+  }, [fetchYears])
 
-  const fallbackSubDepartments = useMemo(() => {
-    if (apiDepartments.length > 0) return []
-    const seen = new Set()
-    const list = []
-    requirementRows.forEach((r) => {
-      const dept = String(r.department || '').trim()
-      const sub = String(r.subDepartment || '').trim()
-      if (!dept || !sub) return
-      const key = `${dept.toLowerCase()}::${sub.toLowerCase()}`
-      if (seen.has(key)) return
-      seen.add(key)
-      list.push({
-        id: r.subDepartmentId ?? sub,
-        name: sub,
-        departmentId: r.departmentId ?? dept,
-        departmentName: dept,
-      })
+  // Fetch requirement rows & summary whenever filter query parameters change
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        fetchRequirementsAndSummary({
+          signal: controller.signal,
+          silentError: true,
+        })
+      }
     })
-    return list
-  }, [apiDepartments.length, requirementRows])
-
-  const fallbackLines = useMemo(() => {
-    if (apiDepartments.length > 0) return []
-    const seen = new Set()
-    const list = []
-    requirementRows.forEach((r) => {
-      const sub = String(r.subDepartment || '').trim()
-      const line = String(r.line || '').trim()
-      if (!sub || !line) return
-      const key = `${sub.toLowerCase()}::${line.toLowerCase()}`
-      if (seen.has(key)) return
-      seen.add(key)
-      list.push({
-        id: r.lineId ?? line,
-        name: line,
-        subDepartmentId: r.subDepartmentId ?? sub,
-        subDepartmentName: sub,
-      })
-    })
-    return list
-  }, [apiDepartments.length, requirementRows])
-
-  const fallbackMachines = useMemo(() => {
-    if (apiDepartments.length > 0) return []
-    const seen = new Set()
-    const list = []
-    requirementRows.forEach((r) => {
-      const line = String(r.line || '').trim()
-      const machine = String(r.machine || '').trim()
-      if (!line || !machine) return
-      const key = `${line.toLowerCase()}::${machine.toLowerCase()}`
-      if (seen.has(key)) return
-      seen.add(key)
-      list.push({
-        id: r.machineId ?? machine,
-        name: machine,
-        lineId: r.lineId ?? line,
-        lineName: line,
-      })
-    })
-    return list
-  }, [apiDepartments.length, requirementRows])
+    return () => controller.abort()
+  }, [fetchRequirementsAndSummary])
 
   // Reconcile pre-populated Edit modal IDs/names when async scoped options resolve
   const handleModalOptionsResolved = useCallback((level, options) => {
@@ -388,37 +451,103 @@ export default function Requirement() {
     requirePlant: true,
     plant: modalForm.plant,
     plantId: modalForm.plantId,
-    plants: effectivePlants,
+    plants: apiPlants,
     department: modalForm.department,
     departmentId: modalForm.departmentId,
     subDepartment: modalForm.subDepartment,
     subDepartmentId: modalForm.subDepartmentId,
     line: modalForm.line,
     lineId: modalForm.lineId,
-    departments: effectiveDepartments,
-    fallbackDepartments,
-    fallbackSubDepartments,
-    fallbackLines,
-    fallbackMachines,
+    departments: apiDepartments,
+    fallbackDepartments: EMPTY_ARRAY,
+    fallbackSubDepartments: EMPTY_ARRAY,
+    fallbackLines: EMPTY_ARRAY,
+    fallbackMachines: EMPTY_ARRAY,
     onOptionsResolved: handleModalOptionsResolved,
   })
 
-  const handleFilterChange = (key, value) => {
+  const handleFilterChange = useCallback((key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }))
     setCurrentPage(1)
-  }
+  }, [])
 
-  const handleResetFilters = () => {
-    setFilters(initialFilters)
+  const handleResetFilters = useCallback(() => {
+    setFilters(INITIAL_FILTERS)
     setSearchQuery('')
     setYearFilter('')
     setCurrentPage(1)
-  }
+  }, [])
+
+  const populateModalFromRow = useCallback(
+    (row, preserveMonth = null) => {
+      const matchedDeptMeta =
+        !hasHierarchySelection(row.plant) && !hasHierarchySelection(row.plantId)
+          ? findMatchingHierarchyOption(
+              row.departmentId,
+              row.department,
+              apiDepartments
+            )
+          : null
+      const inferredPlantId =
+        row.plantId ??
+        matchedDeptMeta?.option?.plantId ??
+        matchedDeptMeta?.option?.raw?.plantId ??
+        null
+      const inferredPlantName =
+        row.plant ||
+        matchedDeptMeta?.option?.plantName ||
+        matchedDeptMeta?.option?.raw?.plantName ||
+        ''
+
+      const reconciledHierarchy = reconcileUserHierarchyState(
+        {
+          ...row,
+          plant: inferredPlantName,
+          plantId: inferredPlantId,
+        },
+        {
+          plants: apiPlants,
+          departments: apiDepartments,
+          subDepartments: EMPTY_ARRAY,
+          lines: EMPTY_ARRAY,
+          machines: EMPTY_ARRAY,
+          requirePlant: true,
+        }
+      )
+
+      const initialMonth =
+        preserveMonth ||
+        REQUIREMENT_MONTHS.find((m) => Number(row[m.key]) > 0)?.key ||
+        'jan'
+
+      setModalForm({
+        plant: reconciledHierarchy.plantLocation || reconciledHierarchy.plant,
+        plantId: reconciledHierarchy.plantId,
+        department: reconciledHierarchy.department,
+        departmentId: reconciledHierarchy.departmentId,
+        subDepartment: reconciledHierarchy.subDepartment,
+        subDepartmentId: reconciledHierarchy.subDepartmentId,
+        line: reconciledHierarchy.line,
+        lineId: reconciledHierarchy.lineId,
+        machine: reconciledHierarchy.machine,
+        machineId: reconciledHierarchy.machineId,
+        year: String(row.year || CURRENT_YEAR),
+        month: initialMonth,
+        requirementCount:
+          row[initialMonth] !== undefined && row[initialMonth] !== null
+            ? String(row[initialMonth])
+            : '0',
+        status: row.status || 'Active',
+      })
+    },
+    [apiPlants, apiDepartments]
+  )
 
   // Open Add Requirement Modal
   const openAddModal = () => {
     setEditingRow(null)
     setModalError('')
+    setLoadingEditDetail(false)
     setModalForm({
       ...EMPTY_MODAL_FORM,
       year: yearFilter || String(CURRENT_YEAR),
@@ -426,70 +555,39 @@ export default function Requirement() {
     setFormModalOpen(true)
   }
 
-  // Open Edit Requirement Modal with existing row pre-populated
-  const openEditModal = (row) => {
+  // Open Edit Modal & fetch single record via GET /api/v1/dashboard/requirements/{requirement_id}
+  const openEditModal = async (row) => {
     if (!row) return
     setEditingRow(row)
     setModalError('')
-
-    const matchedDeptMeta =
-      !hasHierarchySelection(row.plant) && !hasHierarchySelection(row.plantId)
-        ? findMatchingHierarchyOption(row.departmentId, row.department, effectiveDepartments)
-        : null
-    const inferredPlantId =
-      row.plantId ??
-      matchedDeptMeta?.option?.plantId ??
-      matchedDeptMeta?.option?.raw?.plantId ??
-      null
-    const inferredPlantName =
-      row.plant ||
-      matchedDeptMeta?.option?.plantName ||
-      matchedDeptMeta?.option?.raw?.plantName ||
-      ''
-
-    const reconciledHierarchy = reconcileUserHierarchyState(
-      {
-        ...row,
-        plant: inferredPlantName,
-        plantId: inferredPlantId,
-      },
-      {
-        plants: effectivePlants,
-        departments: effectiveDepartments,
-        subDepartments: fallbackSubDepartments,
-        lines: fallbackLines,
-        machines: fallbackMachines,
-        requirePlant: true,
-      }
-    )
-
-    const initialMonth =
-      REQUIREMENT_MONTHS.find((m) => Number(row[m.key]) > 0)?.key || 'jan'
-
-    setModalForm({
-      plant: reconciledHierarchy.plantLocation || reconciledHierarchy.plant,
-      plantId: reconciledHierarchy.plantId,
-      department: reconciledHierarchy.department,
-      departmentId: reconciledHierarchy.departmentId,
-      subDepartment: reconciledHierarchy.subDepartment,
-      subDepartmentId: reconciledHierarchy.subDepartmentId,
-      line: reconciledHierarchy.line,
-      lineId: reconciledHierarchy.lineId,
-      machine: reconciledHierarchy.machine,
-      machineId: reconciledHierarchy.machineId,
-      year: String(row.year || CURRENT_YEAR),
-      month: initialMonth,
-      requirementCount:
-        row[initialMonth] !== undefined && row[initialMonth] !== null
-          ? String(row[initialMonth])
-          : '0',
-      status: row.status || 'Active',
-    })
+    populateModalFromRow(row)
     setFormModalOpen(true)
+
+    if (row.id == null) return
+    setLoadingEditDetail(true)
+    try {
+      const res = await RequirementApi.getRequirementById(row.id)
+      const payload = res?.data?.data ?? res?.data
+      const freshRow = normalizeRequirementRecord(payload)
+      if (freshRow) {
+        setEditingRow(freshRow)
+        populateModalFromRow(freshRow)
+      }
+    } catch (err) {
+      const msg = extractRequirementError(
+        err,
+        'Could not refresh requirement details from server.'
+      )
+      setModalError(msg)
+    } finally {
+      setLoadingEditDetail(false)
+    }
   }
 
-  const handleModalSubmit = (e) => {
+  // Create (POST) or Full Update (PUT) Requirement
+  const handleModalSubmit = async (e) => {
     e.preventDefault()
+    if (submittingModal) return
     setModalError('')
 
     if (!hasHierarchySelection(modalForm.plant)) {
@@ -531,59 +629,151 @@ export default function Requirement() {
       return
     }
 
-    const updatedRows = upsertRequirementRow(requirementRows, {
-      editingId: editingRow?.id ?? null,
-      plant: modalForm.plant,
-      plantId: modalForm.plantId,
-      department: modalForm.department,
-      departmentId: modalForm.departmentId,
-      subDepartment: modalForm.subDepartment,
-      subDepartmentId: modalForm.subDepartmentId,
-      line: modalForm.line,
-      lineId: modalForm.lineId,
-      machine: modalForm.machine,
-      machineId: modalForm.machineId,
-      year: Number(modalForm.year),
-      month: modalForm.month,
-      requirementCount: Math.round(parsedCount),
-      status: modalForm.status || 'Active',
-    })
-
-    setRequirementRows(updatedRows)
-    saveRequirementRows(updatedRows)
-    setFormModalOpen(false)
-    setEditingRow(null)
-
+    const payload = buildRequirementPayload(modalForm, editingRow)
     const monthLabel =
       REQUIREMENT_MONTHS.find((m) => m.key === modalForm.month)?.label ||
       modalForm.month
-    showToast(
-      editingRow
-        ? `Updated ${modalForm.machine} requirement for ${monthLabel} ${modalForm.year}.`
-        : `Saved ${modalForm.machine} requirement (${Math.round(parsedCount)}) for ${monthLabel} ${modalForm.year}.`
-    )
+
+    setSubmittingModal(true)
+    try {
+      if (editingRow?.id != null) {
+        await RequirementApi.updateRequirement(editingRow.id, payload)
+        showSuccess(
+          `Updated ${modalForm.machine} requirement for ${monthLabel} ${modalForm.year}.`
+        )
+      } else {
+        await RequirementApi.createRequirement(payload)
+        showSuccess(
+          `Saved ${modalForm.machine} requirement (${Math.round(parsedCount)}) for ${monthLabel} ${modalForm.year}.`
+        )
+      }
+
+      setFormModalOpen(false)
+      setEditingRow(null)
+      await Promise.all([
+        fetchRequirementsAndSummary(),
+        fetchYears(),
+      ])
+    } catch (err) {
+      const msg = extractRequirementError(
+        err,
+        editingRow
+          ? 'Failed to update requirement record.'
+          : 'Failed to create requirement record.'
+      )
+      setModalError(msg)
+      showError(msg)
+    } finally {
+      setSubmittingModal(false)
+    }
   }
 
-  const handleConfirmDelete = () => {
-    if (!deleteTarget) return
-    const nextRows = deleteRequirementRow(requirementRows, deleteTarget.id)
-    setRequirementRows(nextRows)
-    saveRequirementRows(nextRows)
-    showToast(
-      `Deleted requirement for ${deleteTarget.department} / ${deleteTarget.machine}.`
-    )
-    setDeleteTarget(null)
+  // Partial update: Status toggle via PATCH /api/v1/dashboard/requirements/{requirement_id}
+  const handleToggleRowStatus = async (row) => {
+    if (!row?.id || patchingKey) return
+    const currentIsInactive =
+      String(row.status || '').trim().toLowerCase() === 'inactive'
+    const nextStatus = currentIsInactive ? 'Active' : 'Inactive'
+    const opKey = `status:${row.id}`
+
+    setPatchingKey(opKey)
+    try {
+      await RequirementApi.patchRequirement(row.id, {
+        status: nextStatus,
+        is_active: nextStatus === 'Active',
+      })
+      showSuccess(
+        `Marked ${row.machine || row.department} as ${nextStatus}.`
+      )
+      await fetchRequirementsAndSummary()
+    } catch (err) {
+      showError(
+        extractRequirementError(err, 'Failed to update requirement status.')
+      )
+    } finally {
+      setPatchingKey(null)
+    }
   }
 
+  // Partial update: Inline month cell edit via PATCH /api/v1/dashboard/requirements/{requirement_id}
+  const handleCommitInlineMonthEdit = async (row, monthKey) => {
+    if (!inlineEdit || patchingKey) return
+    const rawVal = inlineEdit.value
+    const originalVal = Number(row[monthKey] ?? 0)
+    setInlineEdit(null)
+
+    if (rawVal === '' || rawVal === null || rawVal === undefined) return
+    const parsed = Number(rawVal)
+    if (Number.isNaN(parsed) || parsed < 0) {
+      showError('Requirement count must be a non-negative number.')
+      return
+    }
+
+    const rounded = Math.round(parsed)
+    if (rounded === originalVal) return
+
+    const opKey = `cell:${row.id}:${monthKey}`
+    setPatchingKey(opKey)
+    try {
+      await RequirementApi.patchRequirement(row.id, {
+        [monthKey]: rounded,
+      })
+      const monthLabel =
+        REQUIREMENT_MONTHS.find((m) => m.key === monthKey)?.label || monthKey
+      showSuccess(
+        `Updated ${row.machine || row.department} (${monthLabel}) to ${rounded}.`
+      )
+      await fetchRequirementsAndSummary()
+    } catch (err) {
+      showError(
+        extractRequirementError(err, 'Failed to update monthly requirement count.')
+      )
+    } finally {
+      setPatchingKey(null)
+    }
+  }
+
+  // Delete Requirement via DELETE /api/v1/dashboard/requirements/{requirement_id}
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget?.id || deleting) return
+    setDeleting(true)
+    try {
+      await RequirementApi.deleteRequirement(deleteTarget.id)
+      showSuccess(
+        `Deleted requirement for ${deleteTarget.department} / ${deleteTarget.machine}.`
+      )
+      setDeleteTarget(null)
+      await Promise.all([
+        fetchRequirementsAndSummary(),
+        fetchYears(),
+      ])
+    } catch (err) {
+      showError(
+        extractRequirementError(err, 'Failed to delete requirement record.')
+      )
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  // Year options sourced from /api/v1/dashboard/requirements/years (+ rows / modal fallback)
   const availableYears = useMemo(() => {
-    const yearSet = new Set(YEAR_OPTIONS)
+    const yearSet = new Set(apiYears)
     requirementRows.forEach((r) => {
       if (r.year && Number.isFinite(Number(r.year))) {
         yearSet.add(Number(r.year))
       }
     })
     return Array.from(yearSet).sort((a, b) => a - b)
-  }, [requirementRows])
+  }, [apiYears, requirementRows])
+
+  const modalYearOptions = useMemo(() => {
+    const yearSet = new Set([...DEFAULT_YEAR_OPTIONS, ...availableYears])
+    if (modalForm.year && Number.isFinite(Number(modalForm.year))) {
+      yearSet.add(Number(modalForm.year))
+    }
+    return Array.from(yearSet).sort((a, b) => a - b)
+  }, [availableYears, modalForm.year])
 
   const filteredRows = useMemo(
     () =>
@@ -606,14 +796,19 @@ export default function Requirement() {
     [filteredRows, currentPage]
   )
 
+  const computedSummary = useMemo(
+    () => summaryData || normalizeRequirementSummary({}, filteredRows),
+    [summaryData, filteredRows]
+  )
+
   // Cascading option lists rendered inside modal dropdowns
   const modalPlantMatch = findMatchingHierarchyOption(
     modalForm.plantId,
     modalForm.plant,
-    effectivePlants
+    apiPlants
   )
   const modalActivePlant = modalPlantMatch ? modalPlantMatch.name : modalForm.plant
-  const modalPlantNames = effectivePlants.map((p) => p.name)
+  const modalPlantNames = apiPlants.map((p) => p.name)
   const plantSelectOptions =
     modalActivePlant &&
     !modalPlantNames.some(
@@ -740,6 +935,19 @@ export default function Requirement() {
                 DOJO 2.0 Manpower & Line Requirement - CTQ Stations
               </h2>
             </div>
+            <button
+              type="button"
+              onClick={() => fetchRequirementsAndSummary()}
+              disabled={loadingRequirements}
+              className="inline-flex items-center gap-1.5 rounded-md bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  loadingRequirements ? 'animate-spin' : ''
+                }`}
+              />
+              <span>Refresh</span>
+            </button>
           </div>
 
           {/* Top Filter Bar */}
@@ -748,6 +956,82 @@ export default function Requirement() {
             onFilterChange={handleFilterChange}
             onResetFilters={handleResetFilters}
           />
+
+          {/* API Summary Cards & Department Breakdown (from GET /dashboard/requirements/summary) */}
+          <div className="mb-3.5 space-y-2.5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 shadow-2xs">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Total Lines / Machines
+                </p>
+                <p className="text-lg font-bold text-slate-900 mt-0.5">
+                  {loadingSummary ? '...' : computedSummary.totalRecords}
+                </p>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 shadow-2xs">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Active Stations
+                </p>
+                <p className="text-lg font-bold text-emerald-700 mt-0.5">
+                  {loadingSummary ? '...' : computedSummary.activeRecords}
+                </p>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 shadow-2xs">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Total Annual Manpower
+                </p>
+                <p className="text-lg font-bold text-[#0b295c] mt-0.5">
+                  {loadingSummary ? '...' : computedSummary.totalRequirement}
+                </p>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 shadow-2xs">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Peak Monthly Demand
+                </p>
+                <p className="text-lg font-bold text-[#0284c7] mt-0.5">
+                  {loadingSummary ? '...' : computedSummary.peakMonthly}
+                </p>
+              </div>
+            </div>
+
+            {computedSummary.departmentBreakdown.length > 0 && (
+              <div className="bg-white rounded-xl border border-slate-200/80 px-4 py-2.5 shadow-2xs flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+                  <BarChart3 className="w-3.5 h-3.5 text-[#0284c7]" />
+                  Department Breakdown:
+                </span>
+                {computedSummary.departmentBreakdown.map((deptItem) => (
+                  <span
+                    key={deptItem.department}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                  >
+                    <Building2 className="w-3 h-3 text-slate-400" />
+                    <span>{deptItem.department}:</span>
+                    <span className="text-[#0b295c] font-bold">
+                      {deptItem.total}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* API Error Banner */}
+          {apiError && (
+            <div className="mb-3.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{apiError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => fetchRequirementsAndSummary()}
+                className="px-3 py-1 rounded-md bg-rose-600 text-white hover:bg-rose-700 text-[11px] font-semibold cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* Main Requirement Table Card */}
           <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4 flex flex-col space-y-3.5">
@@ -761,6 +1045,9 @@ export default function Requirement() {
                   <h3 className="text-sm font-bold text-slate-800 tracking-tight">
                     Line Requirement Matrix
                   </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Click any monthly count cell or status pill for quick inline updates
+                  </p>
                 </div>
               </div>
 
@@ -850,19 +1137,34 @@ export default function Requirement() {
                 </thead>
 
                 <tbody className="text-slate-700 bg-white">
-                  {filteredRows.length === 0 ? (
+                  {loadingRequirements ? (
+                    <tr>
+                      <td
+                        colSpan={5 + REQUIREMENT_MONTHS.length + 1}
+                        className="py-12 text-center text-slate-500 font-medium bg-white"
+                      >
+                        <div className="inline-flex items-center gap-2.5">
+                          <Loader2 className="w-4 h-4 animate-spin text-[#0284c7]" />
+                          <span>Loading manpower requirements...</span>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : filteredRows.length === 0 ? (
                     <tr>
                       <td
                         colSpan={5 + REQUIREMENT_MONTHS.length + 1}
                         className="py-12 text-center text-slate-400 font-medium bg-white"
                       >
-                        No matching requirement records found. Click &ldquo;Add Requirement&rdquo; to add one.
+                        {apiError
+                          ? 'Unable to load requirement records.'
+                          : 'No matching requirement records found. Click "Add Requirement" to add one.'}
                       </td>
                     </tr>
                   ) : (
                     paginatedRows.map((row) => {
                       const isInactive =
                         String(row.status || '').trim().toLowerCase() === 'inactive'
+                      const isPatchingStatus = patchingKey === `status:${row.id}`
 
                       return (
                         <tr
@@ -889,34 +1191,59 @@ export default function Requirement() {
                             {row.machine || '-'}
                           </td>
 
-                          {/* 5. STATUS (Sticky Left with boundary shadow - Opaque) */}
+                          {/* 5. STATUS (Sticky Left with inline PATCH toggle) */}
                           <td className="md:sticky md:left-[500px] z-10 md:z-20 bg-white group-hover:bg-[#f0f9ff] py-2.5 px-3 border-b border-r-2 border-slate-200 w-[100px] min-w-[100px] max-w-[100px] whitespace-nowrap md:shadow-[4px_0_8px_-2px_rgba(15,23,42,0.08)]">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                            <button
+                              type="button"
+                              disabled={Boolean(patchingKey)}
+                              onClick={() => handleToggleRowStatus(row)}
+                              title="Click to toggle Active / Inactive status"
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 ${
                                 isInactive
-                                  ? 'border-slate-200 bg-slate-100 text-slate-600'
-                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  ? 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70'
                               }`}
                             >
-                              <span
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  isInactive ? 'bg-slate-400' : 'bg-emerald-500'
-                                }`}
-                              />
+                              {isPatchingStatus ? (
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                              ) : (
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    isInactive ? 'bg-slate-400' : 'bg-emerald-500'
+                                  }`}
+                                />
+                              )}
                               {isInactive ? 'Inactive' : 'Active'}
-                            </span>
+                            </button>
                           </td>
 
-                          {/* 6. Single Month Cells (Jan - Dec) */}
+                          {/* 6. Single Month Cells (Jan - Dec) with inline PATCH edit */}
                           {REQUIREMENT_MONTHS.map((m, idx) => {
                             const val =
                               row[m.key] !== undefined && row[m.key] !== null
                                 ? Number(row[m.key])
                                 : 0
+                            const isEditingCell =
+                              inlineEdit &&
+                              String(inlineEdit.rowId) === String(row.id) &&
+                              inlineEdit.monthKey === m.key
+                            const isPatchingCell =
+                              patchingKey === `cell:${row.id}:${m.key}`
+
                             return (
                               <td
                                 key={`${row.id}-${m.key}`}
-                                className={`py-2.5 px-2 text-center border-b border-r border-slate-100 font-semibold whitespace-nowrap ${
+                                onClick={() => {
+                                  if (!patchingKey && !isEditingCell) {
+                                    setInlineEdit({
+                                      rowId: row.id,
+                                      monthKey: m.key,
+                                      value: String(val),
+                                    })
+                                  }
+                                }}
+                                title="Click to edit count inline"
+                                className={`py-2 px-1.5 text-center border-b border-r border-slate-100 font-semibold whitespace-nowrap cursor-pointer ${
                                   val > 0 ? 'text-slate-800' : 'text-slate-400'
                                 } ${
                                   idx % 2 === 0
@@ -924,7 +1251,39 @@ export default function Requirement() {
                                     : 'bg-[#f8fafc] group-hover:bg-[#e0f2fe]'
                                 }`}
                               >
-                                {val}
+                                {isEditingCell ? (
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    autoFocus
+                                    value={inlineEdit.value}
+                                    onChange={(e) =>
+                                      setInlineEdit((prev) =>
+                                        prev
+                                          ? { ...prev, value: e.target.value }
+                                          : null
+                                      )
+                                    }
+                                    onBlur={() =>
+                                      handleCommitInlineMonthEdit(row, m.key)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault()
+                                        handleCommitInlineMonthEdit(row, m.key)
+                                      } else if (e.key === 'Escape') {
+                                        setInlineEdit(null)
+                                      }
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="w-12 h-6 rounded border border-sky-400 bg-white px-1 text-center text-xs font-semibold text-slate-900 outline-none focus:ring-1 focus:ring-sky-500"
+                                  />
+                                ) : isPatchingCell ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0284c7] mx-auto" />
+                                ) : (
+                                  val
+                                )}
                               </td>
                             )
                           })}
@@ -957,6 +1316,29 @@ export default function Requirement() {
                     })
                   )}
                 </tbody>
+
+                {/* Monthly Totals Footer Row from /summary */}
+                {!loadingRequirements && filteredRows.length > 0 && (
+                  <tfoot className="bg-slate-100/95 font-bold text-slate-800">
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="sticky left-0 z-20 bg-slate-100 py-2.5 px-3 border-t border-r-2 border-slate-200 text-[11px] uppercase tracking-wider text-[#0b295c]"
+                      >
+                        Monthly Total Requirement
+                      </td>
+                      {REQUIREMENT_MONTHS.map((m) => (
+                        <td
+                          key={`total-${m.key}`}
+                          className="py-2.5 px-2 text-center border-t border-r border-slate-200 text-xs font-bold text-[#0b295c]"
+                        >
+                          {computedSummary.monthlyTotals[m.key] ?? 0}
+                        </td>
+                      ))}
+                      <td className="md:sticky md:right-0 z-20 bg-slate-100 py-2.5 px-3 border-t border-l border-slate-200" />
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
 
@@ -980,7 +1362,7 @@ export default function Requirement() {
         <div
           className="fixed inset-0 z-[500] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-3 sm:p-5"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
+            if (event.target === event.currentTarget && !submittingModal) {
               setFormModalOpen(false)
             }
           }}
@@ -988,17 +1370,26 @@ export default function Requirement() {
           <div className="w-full max-w-[600px] overflow-hidden rounded-xl bg-white shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3.5">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  {editingRow ? 'Edit Requirement' : 'Add Requirement'}
-                </h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    {editingRow ? 'Edit Requirement' : 'Add Requirement'}
+                  </h2>
+                  {loadingEditDetail && (
+                    <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-[#0284c7]">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Refreshing record...
+                    </span>
+                  )}
+                </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Configure cascading line/machine manpower requirement count
                 </p>
               </div>
               <button
                 type="button"
+                disabled={submittingModal}
                 onClick={() => setFormModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-50"
               >
                 <X size={18} />
               </button>
@@ -1025,7 +1416,7 @@ export default function Requirement() {
                         const plantObj = findMatchingHierarchyOption(
                           selectedName,
                           selectedName,
-                          effectivePlants
+                          apiPlants
                         )
                         setModalError('')
                         setModalForm((prev) => ({
@@ -1045,7 +1436,7 @@ export default function Requirement() {
                       className={`${modalInputClass} appearance-none pr-9 cursor-pointer`}
                     >
                       <option value="">
-                        {loadingPlants && effectivePlants.length === 0
+                        {loadingPlants && apiPlants.length === 0
                           ? 'Loading plants...'
                           : 'Select PLANT'}
                       </option>
@@ -1268,7 +1659,7 @@ export default function Requirement() {
                       }
                       className={`${modalInputClass} appearance-none pr-9 cursor-pointer`}
                     >
-                      {availableYears.map((yr) => (
+                      {modalYearOptions.map((yr) => (
                         <option key={yr} value={String(yr)}>
                           {yr}
                         </option>
@@ -1346,7 +1737,10 @@ export default function Requirement() {
                       <select
                         value={modalForm.status}
                         onChange={(e) =>
-                          setModalForm((prev) => ({ ...prev, status: e.target.value }))
+                          setModalForm((prev) => ({
+                            ...prev,
+                            status: e.target.value,
+                          }))
                         }
                         className={`${modalInputClass} appearance-none pr-9 cursor-pointer`}
                       >
@@ -1365,17 +1759,29 @@ export default function Requirement() {
               <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
                 <button
                   type="button"
+                  disabled={submittingModal}
                   onClick={() => setFormModalOpen(false)}
-                  className="rounded-lg border border-slate-200 hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                  className="rounded-lg border border-slate-200 hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer"
+                  disabled={submittingModal}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  <Check size={14} />
-                  <span>{editingRow ? 'Save Changes' : 'Save Requirement'}</span>
+                  {submittingModal ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Check size={14} />
+                  )}
+                  <span>
+                    {submittingModal
+                      ? 'Saving...'
+                      : editingRow
+                        ? 'Save Changes'
+                        : 'Save Requirement'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -1388,7 +1794,7 @@ export default function Requirement() {
         <div
           className="fixed inset-0 z-[500] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-3 sm:p-5"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
+            if (event.target === event.currentTarget && !deleting) {
               setDeleteTarget(null)
             }
           }}
@@ -1416,18 +1822,24 @@ export default function Requirement() {
             <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:justify-end">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-lg border border-slate-200 hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                className="rounded-lg border border-slate-200 hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={deleting}
                 onClick={handleConfirmDelete}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
               >
-                <Trash2 size={14} />
-                <span>Delete</span>
+                {deleting ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Trash2 size={14} />
+                )}
+                <span>{deleting ? 'Deleting...' : 'Delete'}</span>
               </button>
             </div>
           </div>

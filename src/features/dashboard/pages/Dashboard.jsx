@@ -53,13 +53,13 @@ export default function Dashboard() {
   const [metricsError, setMetricsError] = useState('')
   const fetchSeqRef = useRef(0)
 
-  const handleFilterChange = (key, value) => {
+  const handleFilterChange = useCallback((key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }))
-  }
+  }, [])
 
-  const handleResetFilters = () => {
+  const handleResetFilters = useCallback(() => {
     setFilters(INITIAL_FILTERS)
-  }
+  }, [])
 
   const fetchDashboardAttendanceMetrics = useCallback(
     async ({ silentError = false } = {}) => {

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Mail, Lock, Eye, EyeOff, Loader2, ArrowRight, AlertCircle } from "lucide-react";
 import AuthApi from "../services/AuthApi";
 import UserApi from "@/features/lms/services/UserApi.js";
+import { mergeBackendUsersWithTrainees } from "@/features/lms/utils/traineeUtils.js";
 import {
   saveSession,
   saveEmployeeSession,
@@ -106,83 +107,104 @@ export default function Login() {
         authApiError = err;
       }
 
-      // 4. Live Operator Login via fresh backend Users API (no stale localStorage / seed lists)
-      // Matches Designation === "Operator" (case-insensitive, trimmed),
+      // 4. Live Operator & Trainee Login via backend Users API + stored/seed Trainee employees
+      // Matches Designation === "Operator" or "Trainee",
       // Username/Email === name/empName (case-insensitive, trimmed),
-      // Password === paycode/payCode (trimmed string comparison)
+      // Password === paycode/payCode/traineeId (trimmed string comparison)
+      let liveUsers = [];
       try {
-        const liveUsers = await UserApi.getAllUsers();
-        const matchedOperator = liveUsers.find((u) => {
-          const designation = String(u?.designation || "").trim().toLowerCase();
-          if (designation !== "operator") return false;
-
-          const uPayCode = String(u?.payCode ?? u?.paycode ?? "").trim();
-          if (!uPayCode || uPayCode.toLowerCase() !== trimmedPassword.toLowerCase()) {
-            return false;
-          }
-
-          const uEmpName = String(u?.empName ?? "").trim().toLowerCase();
-          const uName = String(u?.name ?? "").trim().toLowerCase();
-          const uUsername = String(u?.username ?? "").trim().toLowerCase();
-          const uEmail = String(u?.email ?? "").trim().toLowerCase();
-
-          return (
-            (uEmpName && uEmpName === normalizedInput) ||
-            (uName && uName === normalizedInput) ||
-            (uUsername && uUsername === normalizedInput) ||
-            (uEmail && uEmail === normalizedInput)
-          );
-        });
-
-        if (matchedOperator) {
-          const resolvedName =
-            matchedOperator.empName ?? matchedOperator.name ?? trimmedInput;
-          const resolvedPayCode = String(
-            matchedOperator.payCode ?? matchedOperator.paycode ?? trimmedPassword
-          ).trim();
-          const resolvedJoiningDate =
-            matchedOperator.dateOfJoining ?? matchedOperator.joiningDate ?? "";
-
-          saveEmployeeSession({
-            id: matchedOperator.id,
-            name: resolvedName,
-            empName: resolvedName,
-            username: resolvedName,
-            payCode: resolvedPayCode,
-            paycode: resolvedPayCode,
-            cardNo: matchedOperator.cardNo ?? "",
-            joiningDate: resolvedJoiningDate,
-            dateOfJoining: resolvedJoiningDate,
-            department:
-              matchedOperator.departmentName ?? matchedOperator.department ?? "",
-            subDepartment:
-              matchedOperator.subDepartmentName ??
-              matchedOperator.subDepartment ??
-              "",
-            line: matchedOperator.lineName ?? matchedOperator.line ?? "",
-            machine:
-              matchedOperator.machineName ?? matchedOperator.machine ?? "",
-            shift: matchedOperator.shift ?? "",
-            plant:
-              matchedOperator.plantId != null
-                ? String(matchedOperator.plantId)
-                : (matchedOperator.plant ?? ""),
-            plantLocation: matchedOperator.plantLocation ?? "",
-            designation: matchedOperator.designation ?? "Operator",
-            email: matchedOperator.email ?? "",
-            mobileNo: matchedOperator.mobileNo ?? "",
-            role: "OPERATOR",
-            isEmployee: true,
-          });
-
-          navigate("/employee", { replace: true });
-          return;
-        }
+        liveUsers = await UserApi.getAllUsers();
       } catch (usersErr) {
         console.warn("Live Users API check failed during login:", usersErr?.message);
       }
 
-      // 5. Neither Auth API nor live Operator lookup matched -> surface error
+      const storedTrainees = mergeBackendUsersWithTrainees([]);
+      const loginCandidates = [...liveUsers, ...storedTrainees];
+
+      const matchedOperator = loginCandidates.find((u) => {
+        const designation = String(u?.designation || "").trim().toLowerCase();
+        const isEligibleRole =
+          designation === "operator" ||
+          designation === "trainee" ||
+          designation.includes("trainee") ||
+          u?.isTrainee === true;
+        if (!isEligibleRole) return false;
+
+        const uPayCode = String(
+          u?.payCode ?? u?.paycode ?? u?.traineeId ?? ""
+        ).trim();
+        const uTraineeId = String(u?.traineeId ?? "").trim();
+        const pwdLower = trimmedPassword.toLowerCase();
+        if (
+          (!uPayCode || uPayCode.toLowerCase() !== pwdLower) &&
+          (!uTraineeId || uTraineeId.toLowerCase() !== pwdLower)
+        ) {
+          return false;
+        }
+
+        const uEmpName = String(u?.empName ?? "").trim().toLowerCase();
+        const uName = String(u?.name ?? "").trim().toLowerCase();
+        const uUsername = String(u?.username ?? "").trim().toLowerCase();
+        const uEmail = String(u?.email ?? "").trim().toLowerCase();
+
+        return (
+          (uEmpName && uEmpName === normalizedInput) ||
+          (uName && uName === normalizedInput) ||
+          (uUsername && uUsername === normalizedInput) ||
+          (uEmail && uEmail === normalizedInput)
+        );
+      });
+
+      if (matchedOperator) {
+        const resolvedName =
+          matchedOperator.empName ?? matchedOperator.name ?? trimmedInput;
+        const resolvedPayCode = String(
+          matchedOperator.payCode ??
+            matchedOperator.paycode ??
+            matchedOperator.traineeId ??
+            trimmedPassword
+        ).trim();
+        const resolvedJoiningDate =
+          matchedOperator.dateOfJoining ?? matchedOperator.joiningDate ?? "";
+
+        saveEmployeeSession({
+          id: matchedOperator.id,
+          traineeId: matchedOperator.traineeId ?? resolvedPayCode,
+          name: resolvedName,
+          empName: resolvedName,
+          username: resolvedName,
+          payCode: resolvedPayCode,
+          paycode: resolvedPayCode,
+          cardNo: matchedOperator.cardNo ?? "",
+          joiningDate: resolvedJoiningDate,
+          dateOfJoining: resolvedJoiningDate,
+          department:
+            matchedOperator.departmentName ?? matchedOperator.department ?? "",
+          subDepartment:
+            matchedOperator.subDepartmentName ??
+            matchedOperator.subDepartment ??
+            "",
+          line: matchedOperator.lineName ?? matchedOperator.line ?? "",
+          machine:
+            matchedOperator.machineName ?? matchedOperator.machine ?? "",
+          shift: matchedOperator.shift ?? "",
+          plant:
+            matchedOperator.plantId != null
+              ? String(matchedOperator.plantId)
+              : (matchedOperator.plant ?? ""),
+          plantLocation: matchedOperator.plantLocation ?? "",
+          designation: matchedOperator.designation ?? "Operator",
+          email: matchedOperator.email ?? "",
+          mobileNo: matchedOperator.mobileNo ?? "",
+          role: "OPERATOR",
+          isEmployee: true,
+        });
+
+        navigate("/employee", { replace: true });
+        return;
+      }
+
+      // 5. Neither Auth API nor live Operator/Trainee lookup matched -> surface error
       throw authApiError || new Error("Invalid username/email or password.");
     } catch (err) {
       const data = err?.response?.data;

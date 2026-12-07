@@ -15,6 +15,8 @@ import {
   filterMachinesForLine,
 } from "@/utils/hierarchyCascade";
 
+const EMPTY_OPTIONS = Object.freeze([]);
+
 const isCanceledError = (err, signal) =>
   Boolean(
     signal?.aborted ||
@@ -39,24 +41,24 @@ export function useCascadingHierarchy({
   requirePlant = false,
   plant = "",
   plantId = null,
-  plants = [],
+  plants = EMPTY_OPTIONS,
   department = "",
   departmentId = null,
   subDepartment = "",
   subDepartmentId = null,
   line = "",
   lineId = null,
-  departments = [],
-  fallbackDepartments = [],
-  fallbackSubDepartments = [],
-  fallbackLines = [],
-  fallbackMachines = [],
+  departments = EMPTY_OPTIONS,
+  fallbackDepartments = EMPTY_OPTIONS,
+  fallbackSubDepartments = EMPTY_OPTIONS,
+  fallbackLines = EMPTY_OPTIONS,
+  fallbackMachines = EMPTY_OPTIONS,
   onOptionsResolved = null,
 } = {}) {
-  const [fetchedDepartments, setFetchedDepartments] = useState([]);
-  const [fetchedSubDepartments, setFetchedSubDepartments] = useState([]);
-  const [fetchedLines, setFetchedLines] = useState([]);
-  const [fetchedMachines, setFetchedMachines] = useState([]);
+  const [fetchedDepartments, setFetchedDepartments] = useState(EMPTY_OPTIONS);
+  const [fetchedSubDepartments, setFetchedSubDepartments] = useState(EMPTY_OPTIONS);
+  const [fetchedLines, setFetchedLines] = useState(EMPTY_OPTIONS);
+  const [fetchedMachines, setFetchedMachines] = useState(EMPTY_OPTIONS);
 
   const [loadingDepartments, setLoadingDepartments] = useState(false);
   const [loadingSubDepartments, setLoadingSubDepartments] = useState(false);
@@ -87,20 +89,22 @@ export function useCascadingHierarchy({
     [requirePlant, plantId, plant, plants]
   );
 
+  const resolvedPlantMatchId = resolvedPlantMatch?.id ?? "";
   const resolvedPlantKey =
     requirePlant && hasPlant
       ? String(resolvedPlantMatch?.id ?? (plantId || plant)).trim()
       : "";
 
   const fallbackScopedDepartments = useMemo(() => {
-    if (!requirePlant || !hasPlant) return [];
+    if (!requirePlant || !hasPlant) return EMPTY_OPTIONS;
     const source = fallbackDepartments.length > 0 ? fallbackDepartments : departments;
-    return filterDepartmentsForPlant(
+    const filtered = filterDepartmentsForPlant(
       source,
       resolvedPlantMatch?.id ?? (plantId || plant),
       plants,
       { fromScopedEndpoint: false }
     );
+    return filtered.length > 0 ? filtered : EMPTY_OPTIONS;
   }, [
     requirePlant,
     hasPlant,
@@ -114,11 +118,12 @@ export function useCascadingHierarchy({
 
   const departmentOptions = useMemo(() => {
     if (!requirePlant) return departments;
-    if (!hasPlant) return [];
-    return mergeUniqueHierarchyOptions(
+    if (!hasPlant) return EMPTY_OPTIONS;
+    const merged = mergeUniqueHierarchyOptions(
       fetchedDepartments,
       fallbackScopedDepartments
     );
+    return merged.length > 0 ? merged : EMPTY_OPTIONS;
   }, [
     requirePlant,
     departments,
@@ -132,18 +137,20 @@ export function useCascadingHierarchy({
     [departmentId, department, departmentOptions]
   );
 
+  const resolvedDeptMatchId = resolvedDeptMatch?.id ?? "";
   const resolvedDeptKey = hasDept
     ? String(resolvedDeptMatch?.id ?? (departmentId || department)).trim()
     : "";
 
   const fallbackScopedSubDepartments = useMemo(() => {
-    if (!hasDept) return [];
-    return filterSubDepartmentsForDepartment(
+    if (!hasDept) return EMPTY_OPTIONS;
+    const filtered = filterSubDepartmentsForDepartment(
       fallbackSubDepartments,
       resolvedDeptMatch?.id ?? (departmentId || department),
       departmentOptions,
       { fromScopedEndpoint: false }
     );
+    return filtered.length > 0 ? filtered : EMPTY_OPTIONS;
   }, [
     hasDept,
     fallbackSubDepartments,
@@ -154,11 +161,12 @@ export function useCascadingHierarchy({
   ]);
 
   const subDepartmentOptions = useMemo(() => {
-    if (!hasDept) return [];
-    return mergeUniqueHierarchyOptions(
+    if (!hasDept) return EMPTY_OPTIONS;
+    const merged = mergeUniqueHierarchyOptions(
       fetchedSubDepartments,
       fallbackScopedSubDepartments
     );
+    return merged.length > 0 ? merged : EMPTY_OPTIONS;
   }, [hasDept, fetchedSubDepartments, fallbackScopedSubDepartments]);
 
   const resolvedSubDeptMatch = useMemo(
@@ -171,6 +179,7 @@ export function useCascadingHierarchy({
     [subDepartmentId, subDepartment, subDepartmentOptions]
   );
 
+  const resolvedSubDeptMatchId = resolvedSubDeptMatch?.id ?? "";
   const resolvedSubDeptKey = hasSubDept
     ? String(
         resolvedSubDeptMatch?.id ?? (subDepartmentId || subDepartment)
@@ -178,13 +187,14 @@ export function useCascadingHierarchy({
     : "";
 
   const fallbackScopedLines = useMemo(() => {
-    if (!hasSubDept) return [];
-    return filterLinesForSubDepartment(
+    if (!hasSubDept) return EMPTY_OPTIONS;
+    const filtered = filterLinesForSubDepartment(
       fallbackLines,
       resolvedSubDeptMatch?.id ?? (subDepartmentId || subDepartment),
       subDepartmentOptions,
       { fromScopedEndpoint: false }
     );
+    return filtered.length > 0 ? filtered : EMPTY_OPTIONS;
   }, [
     hasSubDept,
     fallbackLines,
@@ -195,8 +205,9 @@ export function useCascadingHierarchy({
   ]);
 
   const lineOptions = useMemo(() => {
-    if (!hasSubDept) return [];
-    return mergeUniqueHierarchyOptions(fetchedLines, fallbackScopedLines);
+    if (!hasSubDept) return EMPTY_OPTIONS;
+    const merged = mergeUniqueHierarchyOptions(fetchedLines, fallbackScopedLines);
+    return merged.length > 0 ? merged : EMPTY_OPTIONS;
   }, [hasSubDept, fetchedLines, fallbackScopedLines]);
 
   const resolvedLineMatch = useMemo(
@@ -204,24 +215,49 @@ export function useCascadingHierarchy({
     [lineId, line, lineOptions]
   );
 
+  const resolvedLineMatchId = resolvedLineMatch?.id ?? "";
   const resolvedLineKey = hasLine
     ? String(resolvedLineMatch?.id ?? (lineId || line)).trim()
     : "";
 
   const fallbackScopedMachines = useMemo(() => {
-    if (!hasLine) return [];
-    return filterMachinesForLine(
+    if (!hasLine) return EMPTY_OPTIONS;
+    const filtered = filterMachinesForLine(
       fallbackMachines,
       resolvedLineMatch?.id ?? (lineId || line),
       lineOptions,
       { fromScopedEndpoint: false }
     );
+    return filtered.length > 0 ? filtered : EMPTY_OPTIONS;
   }, [hasLine, fallbackMachines, resolvedLineMatch, lineId, line, lineOptions]);
 
   const machineOptions = useMemo(() => {
-    if (!hasLine) return [];
-    return mergeUniqueHierarchyOptions(fetchedMachines, fallbackScopedMachines);
+    if (!hasLine) return EMPTY_OPTIONS;
+    const merged = mergeUniqueHierarchyOptions(fetchedMachines, fallbackScopedMachines);
+    return merged.length > 0 ? merged : EMPTY_OPTIONS;
   }, [hasLine, fetchedMachines, fallbackScopedMachines]);
+
+  // Keep latest option lists in refs so fetch effects only re-run on primitive key/ID changes
+  const plantsRef = useRef(plants);
+  const departmentOptionsRef = useRef(departmentOptions);
+  const subDepartmentOptionsRef = useRef(subDepartmentOptions);
+  const lineOptionsRef = useRef(lineOptions);
+
+  useEffect(() => {
+    plantsRef.current = plants;
+  }, [plants]);
+
+  useEffect(() => {
+    departmentOptionsRef.current = departmentOptions;
+  }, [departmentOptions]);
+
+  useEffect(() => {
+    subDepartmentOptionsRef.current = subDepartmentOptions;
+  }, [subDepartmentOptions]);
+
+  useEffect(() => {
+    lineOptionsRef.current = lineOptions;
+  }, [lineOptions]);
 
   // 0. Dynamically load Departments when Plant is selected/pre-populated (if requirePlant is enabled)
   useEffect(() => {
@@ -229,8 +265,8 @@ export function useCascadingHierarchy({
       let active = true;
       Promise.resolve().then(() => {
         if (active) {
-          setFetchedDepartments([]);
-          setLoadingDepartments(false);
+          setFetchedDepartments((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS));
+          setLoadingDepartments((prev) => (prev ? false : prev));
         }
       });
       return () => {
@@ -250,8 +286,8 @@ export function useCascadingHierarchy({
         let normalized = [];
         let scopedSuccess = false;
         const canQueryById =
-          resolvedPlantMatch?.id != null || /^\d+$/.test(resolvedPlantKey);
-        const queryId = resolvedPlantMatch?.id ?? resolvedPlantKey;
+          resolvedPlantMatchId !== "" || /^\d+$/.test(resolvedPlantKey);
+        const queryId = resolvedPlantMatchId !== "" ? resolvedPlantMatchId : resolvedPlantKey;
 
         if (canQueryById) {
           try {
@@ -291,17 +327,20 @@ export function useCascadingHierarchy({
         const scoped = filterDepartmentsForPlant(
           normalized,
           queryId,
-          plants,
+          plantsRef.current,
           { fromScopedEndpoint: scopedSuccess }
         );
-        setFetchedDepartments(scoped);
+        const nextList = scoped.length > 0 ? scoped : EMPTY_OPTIONS;
+        setFetchedDepartments((prev) =>
+          prev.length === 0 && nextList.length === 0 ? prev : nextList
+        );
 
         if (onResolvedRef.current) {
-          onResolvedRef.current("department", scoped);
+          onResolvedRef.current("department", nextList);
         }
       } catch (err) {
         if (isCanceledError(err, controller.signal) || !active) return;
-        setFetchedDepartments([]);
+        setFetchedDepartments((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS));
       } finally {
         if (active) {
           setLoadingDepartments(false);
@@ -314,7 +353,7 @@ export function useCascadingHierarchy({
       active = false;
       controller.abort();
     };
-  }, [requirePlant, enabled, hasPlant, resolvedPlantKey, resolvedPlantMatch, plants]);
+  }, [requirePlant, enabled, hasPlant, resolvedPlantKey, resolvedPlantMatchId]);
 
   // 1. Dynamically load Sub-Departments when Department is selected/pre-populated
   useEffect(() => {
@@ -322,8 +361,8 @@ export function useCascadingHierarchy({
       let active = true;
       Promise.resolve().then(() => {
         if (active) {
-          setFetchedSubDepartments([]);
-          setLoadingSubDepartments(false);
+          setFetchedSubDepartments((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS));
+          setLoadingSubDepartments((prev) => (prev ? false : prev));
         }
       });
       return () => {
@@ -342,8 +381,8 @@ export function useCascadingHierarchy({
       try {
         let normalized = [];
         const canQueryById =
-          resolvedDeptMatch?.id != null || /^\d+$/.test(resolvedDeptKey);
-        const queryId = resolvedDeptMatch?.id ?? resolvedDeptKey;
+          resolvedDeptMatchId !== "" || /^\d+$/.test(resolvedDeptKey);
+        const queryId = resolvedDeptMatchId !== "" ? resolvedDeptMatchId : resolvedDeptKey;
 
         if (canQueryById) {
           try {
@@ -375,17 +414,20 @@ export function useCascadingHierarchy({
         const scoped = filterSubDepartmentsForDepartment(
           normalized,
           queryId,
-          departments,
+          departmentOptionsRef.current,
           { fromScopedEndpoint: canQueryById }
         );
-        setFetchedSubDepartments(scoped);
+        const nextList = scoped.length > 0 ? scoped : EMPTY_OPTIONS;
+        setFetchedSubDepartments((prev) =>
+          prev.length === 0 && nextList.length === 0 ? prev : nextList
+        );
 
         if (onResolvedRef.current) {
-          onResolvedRef.current("subDepartment", scoped);
+          onResolvedRef.current("subDepartment", nextList);
         }
       } catch (err) {
         if (isCanceledError(err, controller.signal) || !active) return;
-        setFetchedSubDepartments([]);
+        setFetchedSubDepartments((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS));
       } finally {
         if (active) {
           setLoadingSubDepartments(false);
@@ -398,7 +440,7 @@ export function useCascadingHierarchy({
       active = false;
       controller.abort();
     };
-  }, [enabled, hasDept, resolvedDeptKey, resolvedDeptMatch, departments]);
+  }, [enabled, hasDept, resolvedDeptKey, resolvedDeptMatchId]);
 
   // 2. Dynamically load Lines when Sub-Department is selected/pre-populated
   useEffect(() => {
@@ -406,8 +448,8 @@ export function useCascadingHierarchy({
       let active = true;
       Promise.resolve().then(() => {
         if (active) {
-          setFetchedLines([]);
-          setLoadingLines(false);
+          setFetchedLines((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS));
+          setLoadingLines((prev) => (prev ? false : prev));
         }
       });
       return () => {
@@ -426,8 +468,9 @@ export function useCascadingHierarchy({
       try {
         let normalized = [];
         const canQueryById =
-          resolvedSubDeptMatch?.id != null || /^\d+$/.test(resolvedSubDeptKey);
-        const queryId = resolvedSubDeptMatch?.id ?? resolvedSubDeptKey;
+          resolvedSubDeptMatchId !== "" || /^\d+$/.test(resolvedSubDeptKey);
+        const queryId =
+          resolvedSubDeptMatchId !== "" ? resolvedSubDeptMatchId : resolvedSubDeptKey;
 
         if (canQueryById) {
           try {
@@ -466,17 +509,20 @@ export function useCascadingHierarchy({
         const scoped = filterLinesForSubDepartment(
           normalized,
           queryId,
-          subDepartmentOptions,
+          subDepartmentOptionsRef.current,
           { fromScopedEndpoint: canQueryById }
         );
-        setFetchedLines(scoped);
+        const nextList = scoped.length > 0 ? scoped : EMPTY_OPTIONS;
+        setFetchedLines((prev) =>
+          prev.length === 0 && nextList.length === 0 ? prev : nextList
+        );
 
         if (onResolvedRef.current) {
-          onResolvedRef.current("line", scoped);
+          onResolvedRef.current("line", nextList);
         }
       } catch (err) {
         if (isCanceledError(err, controller.signal) || !active) return;
-        setFetchedLines([]);
+        setFetchedLines((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS));
       } finally {
         if (active) {
           setLoadingLines(false);
@@ -489,13 +535,7 @@ export function useCascadingHierarchy({
       active = false;
       controller.abort();
     };
-  }, [
-    enabled,
-    hasSubDept,
-    resolvedSubDeptKey,
-    resolvedSubDeptMatch,
-    subDepartmentOptions,
-  ]);
+  }, [enabled, hasSubDept, resolvedSubDeptKey, resolvedSubDeptMatchId]);
 
   // 3. Dynamically load Machines when Line is selected/pre-populated
   useEffect(() => {
@@ -503,8 +543,8 @@ export function useCascadingHierarchy({
       let active = true;
       Promise.resolve().then(() => {
         if (active) {
-          setFetchedMachines([]);
-          setLoadingMachines(false);
+          setFetchedMachines((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS));
+          setLoadingMachines((prev) => (prev ? false : prev));
         }
       });
       return () => {
@@ -523,8 +563,8 @@ export function useCascadingHierarchy({
       try {
         let normalized = [];
         const canQueryById =
-          resolvedLineMatch?.id != null || /^\d+$/.test(resolvedLineKey);
-        const queryId = resolvedLineMatch?.id ?? resolvedLineKey;
+          resolvedLineMatchId !== "" || /^\d+$/.test(resolvedLineKey);
+        const queryId = resolvedLineMatchId !== "" ? resolvedLineMatchId : resolvedLineKey;
 
         if (canQueryById) {
           try {
@@ -562,17 +602,20 @@ export function useCascadingHierarchy({
         const scoped = filterMachinesForLine(
           normalized,
           queryId,
-          lineOptions,
+          lineOptionsRef.current,
           { fromScopedEndpoint: canQueryById }
         );
-        setFetchedMachines(scoped);
+        const nextList = scoped.length > 0 ? scoped : EMPTY_OPTIONS;
+        setFetchedMachines((prev) =>
+          prev.length === 0 && nextList.length === 0 ? prev : nextList
+        );
 
         if (onResolvedRef.current) {
-          onResolvedRef.current("machine", scoped);
+          onResolvedRef.current("machine", nextList);
         }
       } catch (err) {
         if (isCanceledError(err, controller.signal) || !active) return;
-        setFetchedMachines([]);
+        setFetchedMachines((prev) => (prev.length === 0 ? prev : EMPTY_OPTIONS));
       } finally {
         if (active) {
           setLoadingMachines(false);
@@ -585,7 +628,7 @@ export function useCascadingHierarchy({
       active = false;
       controller.abort();
     };
-  }, [enabled, hasLine, resolvedLineKey, resolvedLineMatch, lineOptions]);
+  }, [enabled, hasLine, resolvedLineKey, resolvedLineMatchId]);
 
   return {
     hasPlant,

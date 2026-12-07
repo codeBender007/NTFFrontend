@@ -1,8 +1,6 @@
 import { matchesHierarchyFilterValue } from "@/utils/hierarchyCascade";
 import { extractDateFilterBounds } from "@/utils/dateFilterUtils";
 
-export const REQUIREMENT_STORAGE_KEY = "ntf_dashboard_requirements_v2";
-
 export const REQUIREMENT_MONTHS = [
   { key: "jan", label: "Jan" },
   { key: "feb", label: "Feb" },
@@ -26,245 +24,478 @@ export const createEmptyMonthsMap = (defaultValue = 0) =>
 
 const CURRENT_YEAR = new Date().getFullYear();
 
-export const INITIAL_REQUIREMENT_ROWS = [
-  {
-    id: "req_1",
-    department: "Production",
-    departmentId: null,
-    subDepartment: "Assembly",
-    subDepartmentId: null,
-    line: "Line 01",
-    lineId: null,
-    machine: "M/C 01",
-    machineId: null,
-    status: "Active",
-    year: CURRENT_YEAR,
-    jan: 8,
-    feb: 8,
-    mar: 10,
-    apr: 10,
-    may: 10,
-    jun: 9,
-    jul: 9,
-    aug: 9,
-    sep: 9,
-    oct: 10,
-    nov: 10,
-    dec: 10,
-  },
-  {
-    id: "req_2",
-    department: "Production",
-    departmentId: null,
-    subDepartment: "Wiring Harness",
-    subDepartmentId: null,
-    line: "Line 02",
-    lineId: null,
-    machine: "M/C 02",
-    machineId: null,
-    status: "Active",
-    year: CURRENT_YEAR,
-    jan: 5,
-    feb: 5,
-    mar: 6,
-    apr: 6,
-    may: 6,
-    jun: 5,
-    jul: 5,
-    aug: 5,
-    sep: 6,
-    oct: 6,
-    nov: 6,
-    dec: 6,
-  },
-  {
-    id: "req_3",
-    department: "Tooling",
-    departmentId: null,
-    subDepartment: "Mould Maintenance",
-    subDepartmentId: null,
-    line: "Tool Line A",
-    lineId: null,
-    machine: "CNC-01",
-    machineId: null,
-    status: "Active",
-    year: CURRENT_YEAR,
-    jan: 3,
-    feb: 3,
-    mar: 4,
-    apr: 4,
-    may: 4,
-    jun: 3,
-    jul: 3,
-    aug: 3,
-    sep: 3,
-    oct: 4,
-    nov: 4,
-    dec: 4,
-  },
-  {
-    id: "req_4",
-    department: "Quality",
-    departmentId: null,
-    subDepartment: "QA Lab",
-    subDepartmentId: null,
-    line: "QA Line 01",
-    lineId: null,
-    machine: "CMM-01",
-    machineId: null,
-    status: "Inactive",
-    year: CURRENT_YEAR,
-    jan: 2,
-    feb: 2,
-    mar: 2,
-    apr: 2,
-    may: 2,
-    jun: 2,
-    jul: 2,
-    aug: 2,
-    sep: 2,
-    oct: 1,
-    nov: 1,
-    dec: 1,
-  },
-];
+const toSafeString = (val) => {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "object") {
+    return String(
+      val.name ??
+        val.departmentName ??
+        val.department_name ??
+        val.subDepartmentName ??
+        val.sub_department_name ??
+        val.lineName ??
+        val.line_name ??
+        val.machineName ??
+        val.machine_name ??
+        val.plantLocation ??
+        val.plant_location ??
+        val.plantName ??
+        val.plant_name ??
+        val.label ??
+        ""
+    ).trim();
+  }
+  return String(val).trim();
+};
 
-export const loadRequirementRows = () => {
-  if (typeof window === "undefined") return INITIAL_REQUIREMENT_ROWS;
-  try {
-    const raw = localStorage.getItem(REQUIREMENT_STORAGE_KEY);
-    if (!raw) return INITIAL_REQUIREMENT_ROWS;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed;
+const toNullableId = (val) => {
+  if (val === null || val === undefined || String(val).trim() === "") return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : String(val).trim();
+};
+
+const toNullableInt = (val) => {
+  if (val === null || val === undefined || String(val).trim() === "") return null;
+  const num = Number(val);
+  return Number.isFinite(num) && Number.isInteger(num) ? num : null;
+};
+
+const isNumericId = (val) => /^\d+$/.test(String(val ?? "").trim());
+
+export const extractRequirementError = (
+  err,
+  fallback = "Unable to complete requirement request."
+) => {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((item) => {
+        const field = Array.isArray(item?.loc) ? item.loc.slice(1).join(".") : "";
+        return field ? `${field}: ${item?.msg}` : item?.msg;
+      })
+      .filter(Boolean)
+      .join("; ");
+  }
+  return (
+    err?.response?.data?.message ||
+    err?.message ||
+    fallback
+  );
+};
+
+export const unwrapApiData = (responseOrPayload) => {
+  if (!responseOrPayload) return null;
+  if (
+    typeof responseOrPayload === "object" &&
+    "data" in responseOrPayload &&
+    ("status" in responseOrPayload || "headers" in responseOrPayload)
+  ) {
+    return responseOrPayload.data;
+  }
+  return responseOrPayload;
+};
+
+export const extractRequirementList = (responseOrPayload) => {
+  const payload = unwrapApiData(responseOrPayload);
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== "object") return [];
+
+  const candidateKeys = ["items", "requirements", "records", "data", "results", "rows"];
+  for (const key of candidateKeys) {
+    if (Array.isArray(payload[key])) return payload[key];
+  }
+  if (payload.data && typeof payload.data === "object") {
+    for (const key of candidateKeys) {
+      if (Array.isArray(payload.data[key])) return payload.data[key];
     }
-    return INITIAL_REQUIREMENT_ROWS;
-  } catch {
-    return INITIAL_REQUIREMENT_ROWS;
   }
+  return [];
 };
-
-export const saveRequirementRows = (rows) => {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(REQUIREMENT_STORAGE_KEY, JSON.stringify(rows || []));
-  } catch (err) {
-    console.warn("Failed to persist requirement rows:", err);
-  }
-};
-
-const normText = (v) => String(v ?? "").trim().toLowerCase();
 
 /**
- * Adds a new requirement or updates an existing requirement row cleanly.
- * - When `editingId` is provided, updates that row's hierarchy, year, status, and target month count.
- * - When `editingId` is null, updates a matching `(department, subDepartment, line, machine, year)` row
- *   if one already exists, or creates a new row with the selected month populated.
+ * Normalizes a single backend Requirement record into the table matrix shape.
  */
-export const upsertRequirementRow = (
-  rows = [],
-  {
-    editingId = null,
-    plant = "",
-    plantId = null,
-    department = "",
-    departmentId = null,
-    subDepartment = "",
-    subDepartmentId = null,
-    line = "",
-    lineId = null,
-    machine = "",
-    machineId = null,
-    year = CURRENT_YEAR,
-    month = "jan",
-    requirementCount = 0,
-    status = "Active",
-  } = {}
-) => {
-  const cleanMonthKey = REQUIREMENT_MONTHS.some((m) => m.key === normText(month))
-    ? normText(month)
-    : "jan";
-  const numericCount = Math.max(0, Number(requirementCount) || 0);
-  const numericYear = Number(year) || CURRENT_YEAR;
+export const normalizeRequirementRecord = (raw) => {
+  if (!raw || typeof raw !== "object") return null;
 
-  if (editingId !== null && editingId !== undefined) {
-    return rows.map((row) => {
-      if (String(row.id) !== String(editingId)) return row;
+  const plantObj = raw.plant && typeof raw.plant === "object" ? raw.plant : null;
+  const deptObj =
+    raw.department && typeof raw.department === "object" ? raw.department : null;
+  const subDeptObj =
+    raw.subDepartment && typeof raw.subDepartment === "object"
+      ? raw.subDepartment
+      : raw.sub_department && typeof raw.sub_department === "object"
+        ? raw.sub_department
+        : null;
+  const lineObj = raw.line && typeof raw.line === "object" ? raw.line : null;
+  const machineObj =
+    raw.machine && typeof raw.machine === "object" ? raw.machine : null;
+
+  const monthsSource =
+    (raw.months && typeof raw.months === "object" && raw.months) ||
+    (raw.monthly_requirements &&
+      typeof raw.monthly_requirements === "object" &&
+      raw.monthly_requirements) ||
+    (raw.monthlyRequirements &&
+      typeof raw.monthlyRequirements === "object" &&
+      raw.monthlyRequirements) ||
+    {};
+
+  const months = {};
+  REQUIREMENT_MONTHS.forEach(({ key, label }) => {
+    const candidate =
+      raw[key] ??
+      raw[label] ??
+      raw[label.toUpperCase()] ??
+      monthsSource[key] ??
+      monthsSource[label] ??
+      0;
+    const parsed = Number(candidate);
+    months[key] = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  });
+
+  const isInactive =
+    raw.is_active === false ||
+    raw.active === false ||
+    String(raw.status || "").trim().toLowerCase() === "inactive";
+
+  return {
+    id: raw.id ?? raw.requirement_id ?? raw.requirementId,
+    plant:
+      toSafeString(raw.plantLocation ?? raw.plant_location) ||
+      toSafeString(raw.plantName ?? raw.plant_name) ||
+      toSafeString(plantObj) ||
+      (typeof raw.plant === "string" ? raw.plant.trim() : ""),
+    plantId: toNullableId(raw.plantId ?? raw.plant_id ?? plantObj?.id),
+    department:
+      toSafeString(raw.departmentName ?? raw.department_name) ||
+      toSafeString(deptObj) ||
+      (typeof raw.department === "string" ? raw.department.trim() : ""),
+    departmentId: toNullableId(raw.departmentId ?? raw.department_id ?? deptObj?.id),
+    subDepartment:
+      toSafeString(raw.subDepartmentName ?? raw.sub_department_name) ||
+      toSafeString(subDeptObj) ||
+      (typeof raw.subDepartment === "string"
+        ? raw.subDepartment.trim()
+        : typeof raw.sub_department === "string"
+          ? raw.sub_department.trim()
+          : ""),
+    subDepartmentId: toNullableId(
+      raw.subDepartmentId ?? raw.sub_department_id ?? subDeptObj?.id
+    ),
+    line:
+      toSafeString(raw.lineName ?? raw.line_name) ||
+      toSafeString(lineObj) ||
+      (typeof raw.line === "string" ? raw.line.trim() : ""),
+    lineId: toNullableId(raw.lineId ?? raw.line_id ?? lineObj?.id),
+    machine:
+      toSafeString(raw.machineName ?? raw.machine_name) ||
+      toSafeString(machineObj) ||
+      (typeof raw.machine === "string" ? raw.machine.trim() : ""),
+    machineId: toNullableId(raw.machineId ?? raw.machine_id ?? machineObj?.id),
+    year:
+      Number(raw.year ?? raw.calendar_year ?? raw.calendarYear) || CURRENT_YEAR,
+    status: isInactive ? "Inactive" : "Active",
+    ...months,
+    createdAt: raw.created_at ?? raw.createdAt ?? null,
+    updatedAt: raw.updated_at ?? raw.updatedAt ?? null,
+    raw,
+  };
+};
+
+/**
+ * Extracts and sorts calendar years from GET /api/v1/dashboard/requirements/years.
+ */
+export const normalizeRequirementYears = (responseOrPayload) => {
+  const payload = unwrapApiData(responseOrPayload);
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.years)
+      ? payload.years
+      : Array.isArray(payload?.items)
+        ? payload.items
+        : Array.isArray(payload?.data)
+          ? payload.data
+          : [];
+
+  const yearSet = new Set();
+  rawList.forEach((entry) => {
+    const val =
+      typeof entry === "object" && entry !== null
+        ? entry.year ?? entry.value ?? entry.label
+        : entry;
+    const num = Number(val);
+    if (Number.isFinite(num) && num >= 2000 && num <= 2100) {
+      yearSet.add(num);
+    }
+  });
+
+  return Array.from(yearSet).sort((a, b) => a - b);
+};
+
+/**
+ * Normalizes aggregated monthly totals and department breakdowns from
+ * GET /api/v1/dashboard/requirements/summary.
+ */
+export const normalizeRequirementSummary = (
+  responseOrPayload,
+  rowsForContext = []
+) => {
+  const raw = unwrapApiData(responseOrPayload);
+  const payload =
+    raw?.summary && typeof raw.summary === "object"
+      ? raw.summary
+      : raw?.data && typeof raw.data === "object" && !Array.isArray(raw.data)
+        ? raw.data
+        : raw || {};
+
+  const monthlyRaw =
+    payload.monthly_totals ??
+    payload.monthlyTotals ??
+    payload.months ??
+    payload.month_totals ??
+    payload;
+
+  const monthlyTotals = createEmptyMonthsMap(0);
+  REQUIREMENT_MONTHS.forEach(({ key, label }) => {
+    const val =
+      monthlyRaw?.[key] ??
+      monthlyRaw?.[label] ??
+      monthlyRaw?.[label.toUpperCase()] ??
+      payload?.[key];
+    const num = Number(val);
+    monthlyTotals[key] = Number.isFinite(num) && num >= 0 ? num : 0;
+  });
+
+  const hasApiMonthly =
+    REQUIREMENT_MONTHS.some(
+      ({ key, label }) =>
+        monthlyRaw?.[key] !== undefined ||
+        monthlyRaw?.[label] !== undefined ||
+        payload?.[key] !== undefined
+    );
+
+  if (!hasApiMonthly && Array.isArray(rowsForContext) && rowsForContext.length > 0) {
+    rowsForContext.forEach((row) => {
+      REQUIREMENT_MONTHS.forEach(({ key }) => {
+        monthlyTotals[key] += Number(row?.[key]) || 0;
+      });
+    });
+  }
+
+  // Normalize department breakdown (supports array or dictionary map)
+  const rawDeptBreakdown =
+    payload.department_breakdown ??
+    payload.departmentBreakdown ??
+    payload.departments ??
+    payload.by_department ??
+    payload.byDepartment;
+
+  let departmentBreakdown = [];
+  if (Array.isArray(rawDeptBreakdown)) {
+    departmentBreakdown = rawDeptBreakdown
+      .map((item) => {
+        const name = toSafeString(
+          item?.department_name ??
+            item?.departmentName ??
+            item?.department ??
+            item?.name ??
+            "Unassigned"
+        );
+        const monthlySum = REQUIREMENT_MONTHS.reduce(
+          (sum, m) => sum + (Number(item?.[m.key]) || 0),
+          0
+        );
+        const total = Number(
+          item?.total ??
+            item?.total_requirement ??
+            item?.totalRequirement ??
+            item?.count ??
+            item?.headcount ??
+            monthlySum
+        );
+        const recordsCount = Number(
+          item?.records ?? item?.record_count ?? item?.machines ?? item?.rows ?? 0
+        );
+        return {
+          department: name || "Unassigned",
+          total: Number.isFinite(total) ? total : 0,
+          recordsCount: Number.isFinite(recordsCount) ? recordsCount : 0,
+        };
+      })
+      .filter((d) => d.department);
+  } else if (rawDeptBreakdown && typeof rawDeptBreakdown === "object") {
+    departmentBreakdown = Object.entries(rawDeptBreakdown).map(([dept, val]) => {
+      if (typeof val === "object" && val !== null) {
+        const monthlySum = REQUIREMENT_MONTHS.reduce(
+          (sum, m) => sum + (Number(val[m.key]) || 0),
+          0
+        );
+        return {
+          department: dept,
+          total: Number(val.total ?? val.count ?? monthlySum) || 0,
+          recordsCount: Number(val.records ?? val.record_count ?? 0) || 0,
+        };
+      }
       return {
-        ...row,
-        plant: String(plant || "").trim(),
-        plantId: plantId ?? null,
-        department: String(department).trim(),
-        departmentId,
-        subDepartment: String(subDepartment).trim(),
-        subDepartmentId,
-        line: String(line).trim(),
-        lineId,
-        machine: String(machine).trim(),
-        machineId,
-        year: numericYear,
-        status: status || row.status || "Active",
-        [cleanMonthKey]: numericCount,
+        department: dept,
+        total: Number(val) || 0,
+        recordsCount: 0,
       };
     });
   }
 
-  const existingIndex = rows.findIndex(
-    (row) =>
-      (!normText(plant) ||
-        !normText(row.plant) ||
-        normText(row.plant) === normText(plant)) &&
-      normText(row.department) === normText(department) &&
-      normText(row.subDepartment) === normText(subDepartment) &&
-      normText(row.line) === normText(line) &&
-      normText(row.machine) === normText(machine) &&
-      Number(row.year || CURRENT_YEAR) === numericYear
-  );
+  const monthValues = REQUIREMENT_MONTHS.map((m) => monthlyTotals[m.key] || 0);
+  const annualTotalFromMonths = monthValues.reduce((sum, v) => sum + v, 0);
+  const peakMonthly = monthValues.length > 0 ? Math.max(...monthValues) : 0;
 
-  if (existingIndex >= 0) {
-    return rows.map((row, idx) =>
-      idx === existingIndex
-        ? {
-            ...row,
-            plant: String(plant || row.plant || "").trim(),
-            plantId: plantId ?? row.plantId ?? null,
-            departmentId: departmentId ?? row.departmentId,
-            subDepartmentId: subDepartmentId ?? row.subDepartmentId,
-            lineId: lineId ?? row.lineId,
-            machineId: machineId ?? row.machineId,
-            status: status || row.status || "Active",
-            [cleanMonthKey]: numericCount,
-          }
-        : row
-    );
-  }
+  const totalRecordsRaw =
+    payload.total_records ?? payload.totalRecords ?? payload.total_rows ?? payload.count;
+  const totalRecords =
+    totalRecordsRaw !== undefined && totalRecordsRaw !== null
+      ? Number(totalRecordsRaw) || 0
+      : rowsForContext.length;
 
-  const newRow = {
-    id: `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    plant: String(plant || "").trim(),
-    plantId: plantId ?? null,
-    department: String(department).trim(),
-    departmentId,
-    subDepartment: String(subDepartment).trim(),
-    subDepartmentId,
-    line: String(line).trim(),
-    lineId,
-    machine: String(machine).trim(),
-    machineId,
-    year: numericYear,
-    status: status || "Active",
-    ...createEmptyMonthsMap(0),
-    [cleanMonthKey]: numericCount,
+  const activeRecordsRaw = payload.active_records ?? payload.activeRecords;
+  const activeRecords =
+    activeRecordsRaw !== undefined && activeRecordsRaw !== null
+      ? Number(activeRecordsRaw) || 0
+      : rowsForContext.filter((r) => r.status !== "Inactive").length;
+
+  const totalRequirementRaw =
+    payload.total_requirement ?? payload.totalRequirement ?? payload.grand_total;
+  const totalRequirement =
+    totalRequirementRaw !== undefined && totalRequirementRaw !== null
+      ? Number(totalRequirementRaw) || 0
+      : annualTotalFromMonths;
+
+  return {
+    totalRecords,
+    activeRecords,
+    inactiveRecords: Math.max(0, totalRecords - activeRecords),
+    totalRequirement,
+    peakMonthly,
+    monthlyTotals,
+    departmentBreakdown,
   };
-
-  return [newRow, ...rows];
 };
 
-export const deleteRequirementRow = (rows = [], targetId) =>
-  rows.filter((row) => String(row.id) !== String(targetId));
+const assignHierarchyQueryParam = (params, idKey, nameKey, rawVal, rawNameVal) => {
+  const valStr = String(rawVal ?? "").trim();
+  const nameStr = String(rawNameVal ?? "").trim();
+  if (!valStr && !nameStr) return;
+
+  if (valStr && isNumericId(valStr)) {
+    params[idKey] = Number(valStr);
+    if (nameStr) {
+      params[nameKey] = nameStr;
+    }
+  } else if (nameStr || valStr) {
+    params[nameKey] = nameStr || valStr;
+  }
+};
 
 /**
- * Filters requirement rows by cascading dropdown filters, optional year, and free-text search.
+ * Builds backend query params from Dashboard Filters & Year filter.
+ */
+export const buildRequirementQueryParams = ({
+  filters = {},
+  yearFilter = "",
+  searchQuery = "",
+} = {}) => {
+  const params = {};
+
+  if (yearFilter && isNumericId(yearFilter)) {
+    params.year = Number(yearFilter);
+  }
+
+  assignHierarchyQueryParam(
+    params,
+    "plant_id",
+    "plant",
+    filters.plant,
+    filters.plantName
+  );
+  assignHierarchyQueryParam(
+    params,
+    "department_id",
+    "department",
+    filters.department,
+    filters.departmentName
+  );
+  assignHierarchyQueryParam(
+    params,
+    "sub_department_id",
+    "sub_department",
+    filters.subDepartment,
+    filters.subDepartmentName
+  );
+  assignHierarchyQueryParam(
+    params,
+    "line_id",
+    "line",
+    filters.line,
+    filters.lineName
+  );
+  assignHierarchyQueryParam(
+    params,
+    "machine_id",
+    "machine",
+    filters.machine,
+    filters.machineName
+  );
+
+  const trimmedSearch = String(searchQuery || "").trim();
+  if (trimmedSearch) {
+    params.search = trimmedSearch;
+  }
+
+  return params;
+};
+
+/**
+ * Builds POST / PUT payload from the Add / Edit Requirement modal form.
+ */
+export const buildRequirementPayload = (form = {}, existingRow = null) => {
+  const baseMonths = existingRow
+    ? REQUIREMENT_MONTHS.reduce((acc, m) => {
+        acc[m.key] = Math.max(0, Number(existingRow[m.key]) || 0);
+        return acc;
+      }, {})
+    : createEmptyMonthsMap(0);
+
+  const monthKey = REQUIREMENT_MONTHS.some(
+    (m) => m.key === String(form.month || "").trim().toLowerCase()
+  )
+    ? String(form.month).trim().toLowerCase()
+    : "jan";
+
+  const countVal = Math.max(0, Math.round(Number(form.requirementCount) || 0));
+  baseMonths[monthKey] = countVal;
+
+  const statusValue = form.status === "Inactive" ? "Inactive" : "Active";
+
+  return {
+    plant_id: toNullableInt(form.plantId),
+    plant_name: String(form.plant || "").trim() || null,
+    department_id: toNullableInt(form.departmentId),
+    department_name: String(form.department || "").trim() || null,
+    sub_department_id: toNullableInt(form.subDepartmentId),
+    sub_department_name: String(form.subDepartment || "").trim() || null,
+    line_id: toNullableInt(form.lineId),
+    line_name: String(form.line || "").trim() || null,
+    machine_id: toNullableInt(form.machineId),
+    machine_name: String(form.machine || "").trim() || null,
+    year: Number(form.year) || CURRENT_YEAR,
+    status: statusValue,
+    is_active: statusValue === "Active",
+    ...baseMonths,
+  };
+};
+
+/**
+ * Client-side refinement filter over backend records (e.g. instant search or date-year bounds).
  */
 export const filterRequirementRows = (
   rows = [],

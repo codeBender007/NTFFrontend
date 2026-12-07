@@ -62,7 +62,12 @@ const DynamicDayQuestionPaper = ({
   submission = null,
 } = {}) => {
   const canonicalDayType = normalizeDayType(dayType);
-  const dayLabel = canonicalDayType === "DAY_2" ? "Day 2" : "Day 1";
+  const dayLabel =
+    canonicalDayType === "DAY_3"
+      ? "Day 3"
+      : canonicalDayType === "DAY_2"
+        ? "Day 2"
+        : "Day 1";
   const isViewMode = Boolean(isAlreadySubmitted || readOnly);
 
   const [paper, setPaper] = useState(externalPaper);
@@ -169,20 +174,33 @@ const DynamicDayQuestionPaper = ({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchPaperFromApi(controller.signal);
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        fetchPaperFromApi(controller.signal);
+      }
+    });
     return () => controller.abort();
   }, [fetchPaperFromApi]);
 
   useEffect(() => {
-    if (externalPaper) {
+    if (!externalPaper) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
       setPaper(externalPaper);
       setLoadingPaper(false);
       setPaperError(null);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [externalPaper]);
 
   useEffect(() => {
-    if (paper) {
+    if (!paper) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
       const durationText =
         paper.raw?.duration_label ||
         (paper.meta?.duration ? `${paper.meta.duration} मिनट` : "30 मिनट");
@@ -190,25 +208,43 @@ const DynamicDayQuestionPaper = ({
         ...prev,
         time: prev.time || durationText,
       }));
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [paper]);
 
   useEffect(() => {
-    if (initialAnswers && Object.keys(initialAnswers).length > 0) {
-      setAnswers(initialAnswers);
-    }
+    if (!initialAnswers || Object.keys(initialAnswers).length === 0) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setAnswers(initialAnswers);
+    });
+    return () => {
+      active = false;
+    };
   }, [initialAnswers]);
 
   useEffect(() => {
-    if (initialInfo && Object.keys(initialInfo).length > 0) {
-      setInfo((prev) => ({ ...prev, ...initialInfo }));
-    }
+    if (!initialInfo || Object.keys(initialInfo).length === 0) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setInfo((prev) => ({ ...prev, ...initialInfo }));
+    });
+    return () => {
+      active = false;
+    };
   }, [initialInfo]);
 
   useEffect(() => {
-    if (submission) {
-      setSubmittedResult(submission);
-    }
+    if (!submission) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setSubmittedResult(submission);
+    });
+    return () => {
+      active = false;
+    };
   }, [submission]);
 
   const sections = useMemo(() => extractSectionsForDisplay(paper), [paper]);

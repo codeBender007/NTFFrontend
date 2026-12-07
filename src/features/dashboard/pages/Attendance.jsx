@@ -68,7 +68,6 @@ const PRE_COLUMNS = [
   'Card No',
   'Employee Name',
   'Department Name',
-  'Subdept. Name',
   'Designation',
   'Date Of Join',
 ]
@@ -150,13 +149,13 @@ export default function Attendance() {
     periodsRef.current = periods
   }, [periods])
 
-  const handleFilterChange = (key, value) => {
+  const handleFilterChange = useCallback((key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }))
     if (key === 'fromDate' || key === 'toDate' || key === 'startDate' || key === 'endDate' || key === 'date') {
       setSelectedPeriodId('')
     }
     setCurrentPage(1)
-  }
+  }, [])
 
   const handlePeriodChange = (periodIdValue) => {
     setSelectedPeriodId(periodIdValue)
@@ -187,12 +186,12 @@ export default function Attendance() {
     }
   }
 
-  const handleResetFilters = () => {
+  const handleResetFilters = useCallback(() => {
     setFilters(INITIAL_FILTERS)
     setSelectedPeriodId('')
     setSearchQuery('')
     setCurrentPage(1)
-  }
+  }, [])
 
   const loadAllAttendanceData = useCallback(
     async ({
@@ -1327,12 +1326,6 @@ export default function Attendance() {
                     </th>
                     <th
                       rowSpan={2}
-                      className="sticky top-0 z-30 bg-[#0b295c] py-2 px-2.5 font-semibold border-b border-r border-[#153e7e] min-w-[125px] whitespace-nowrap"
-                    >
-                      Subdept. Name
-                    </th>
-                    <th
-                      rowSpan={2}
                       className="sticky top-0 z-30 bg-[#0b295c] py-2 px-2.5 font-semibold border-b border-r border-[#153e7e] min-w-[105px] whitespace-nowrap"
                     >
                       Designation
@@ -1454,9 +1447,6 @@ export default function Attendance() {
                           <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10.5px]">
                             {row.departmentName}
                           </span>
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2.5 text-slate-600 border-b border-r border-slate-100 whitespace-nowrap">
-                          {row.subDepartmentName}
                         </td>
                         <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2.5 text-slate-600 text-[11px] font-medium border-b border-r border-slate-100 whitespace-nowrap">
                           {row.designation}

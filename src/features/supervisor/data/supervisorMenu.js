@@ -1,4 +1,4 @@
-import { FilePlus, FileText, Send, ClipboardCheck } from "lucide-react";
+import { FilePlus, FileText, Send, ClipboardCheck, GraduationCap } from "lucide-react";
 
 export const supervisorMenus = [
   {
@@ -24,6 +24,14 @@ export const supervisorMenus = [
     icon: Send,
     path: "/supervisor/assign-operators",
     nestedPaths: ["/supervisor/assign-operators"],
+  },
+  {
+    id: "Trainee Users",
+    name: "Trainee Users",
+    label: "Trainee Users",
+    icon: GraduationCap,
+    path: "/supervisor/trainee-users",
+    nestedPaths: ["/supervisor/trainee-users"],
   },
   {
     id: "Submitted Papers",

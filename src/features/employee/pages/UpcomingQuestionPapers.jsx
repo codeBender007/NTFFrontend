@@ -9,6 +9,8 @@ import {
   PlayCircle,
   ArrowRight,
   ClipboardList,
+  Lock,
+  Unlock,
 } from "lucide-react";
 import { getUser } from "@/features/auth/utils/authStorage.js";
 import Day1QuestionPaper from "@/features/lms/components/Day1QuestionPaper.jsx";
@@ -23,6 +25,12 @@ import QuestionPaperApi, {
   mapOperatorUpcomingToPaper,
 } from "@/features/lms/services/QuestionPaperApi.js";
 import { getDefaultDayPaper } from "@/features/lms/utils/defaultDayPapers.js";
+import {
+  TRAINEE_PAPER_UNLOCK_EVENT,
+  TRAINEE_PAPER_UNLOCK_STORAGE_KEY,
+  getTraineePaperUnlockMap,
+  isTraineeDayPaperUnlocked,
+} from "@/features/lms/utils/traineePaperLockUtils.js";
 import {
   fetchEmployeeJoiningDate,
   getCalendarDayDifference,
@@ -44,18 +52,22 @@ export default function UpcomingQuestionPapers() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
 
-  // Backend-fetched Day 1 & Day 2 papers (defaulting to canonical templates until DB papers arrive)
+  // Backend-fetched Day 1, Day 2 & Day 3 papers (defaulting to canonical templates until DB papers arrive)
   const [day1Paper, setDay1Paper] = useState(() => getDefaultDayPaper("DAY_1"));
   const [day2Paper, setDay2Paper] = useState(() => getDefaultDayPaper("DAY_2"));
+  const [day3Paper, setDay3Paper] = useState(() => getDefaultDayPaper("DAY_3"));
 
-  // Backend-fetched submissions map { day1: submission, day2: submission } + submitted paper IDs
+  // Supervisor-controlled lock/unlock map synced across tabs & portal sessions
+  const [unlockMap, setUnlockMap] = useState(() => getTraineePaperUnlockMap());
+
+  // Backend-fetched submissions map { day1: submission, day2: submission, day3: submission } + submitted paper IDs
   const [submittedMap, setSubmittedMap] = useState({});
   const [submittedPaperIds, setSubmittedPaperIds] = useState(() => new Set());
 
   // Supervisor-assigned papers for this specific employee
   const [assignedPapers, setAssignedPapers] = useState([]);
 
-  // Active attempted paper: null | 'day1' | 'day2' | 'assigned'
+  // Active attempted paper: null | 'day1' | 'day2' | 'day3' | 'assigned'
   const [selectedPaper, setSelectedPaper] = useState(null);
   const [activePaperDetail, setActivePaperDetail] = useState(null);
   const [loadingPaperDetail, setLoadingPaperDetail] = useState(false);
@@ -79,39 +91,61 @@ export default function UpcomingQuestionPapers() {
   });
 
   const loadData = useCallback(async () => {
+    const currentUser = getUser();
     setLoading(true);
     setLoadError(null);
     try {
       const numericUserId =
-        user?.id != null && !Number.isNaN(Number(user.id))
-          ? Number(user.id)
+        currentUser?.id != null && !Number.isNaN(Number(currentUser.id))
+          ? Number(currentUser.id)
           : undefined;
       const operatorParams =
         numericUserId !== undefined ? { operator_id: numericUserId } : {};
 
-      const [dateStr, papersRes, upcomingRes, pastRes] = await Promise.all([
-        fetchEmployeeJoiningDate(user),
-        QuestionPaperApi.getQuestionPapers({ is_active: true }),
-        QuestionPaperApi.getOperatorUpcomingPapers(operatorParams),
-        QuestionPaperApi.getOperatorPastPapers(operatorParams),
-      ]);
+      const [dateResult, papersResult, upcomingResult, pastResult] =
+        await Promise.allSettled([
+          fetchEmployeeJoiningDate(currentUser),
+          QuestionPaperApi.getQuestionPapers({ is_active: true }),
+          numericUserId !== undefined
+            ? QuestionPaperApi.getOperatorUpcomingPapers(operatorParams)
+            : Promise.resolve({ data: [] }),
+          numericUserId !== undefined
+            ? QuestionPaperApi.getOperatorPastPapers(operatorParams)
+            : Promise.resolve({ data: [] }),
+        ]);
+
+      const dateStr =
+        dateResult.status === "fulfilled"
+          ? dateResult.value
+          : currentUser?.joiningDate ||
+            currentUser?.dateOfJoining ||
+            new Date().toISOString().slice(0, 10);
 
       setJoiningDate(dateStr);
       const calculatedDiff = getCalendarDayDifference(dateStr);
       setDiffDays(calculatedDiff);
+
+      const papersRes =
+        papersResult.status === "fulfilled" ? papersResult.value : null;
+      const upcomingRes =
+        upcomingResult.status === "fulfilled" ? upcomingResult.value : null;
+      const pastRes =
+        pastResult.status === "fulfilled" ? pastResult.value : null;
 
       const rawPapers = Array.isArray(papersRes?.data) ? papersRes.data : [];
       const mappedPapers = rawPapers.map(mapApiResponseToPaper).filter(Boolean);
 
       const d1 = findCanonicalDayPaper(mappedPapers, "DAY_1");
       const d2 = findCanonicalDayPaper(mappedPapers, "DAY_2");
+      const d3 = findCanonicalDayPaper(mappedPapers, "DAY_3");
       setDay1Paper(d1 || getDefaultDayPaper("DAY_1"));
       setDay2Paper(d2 || getDefaultDayPaper("DAY_2"));
+      setDay3Paper(d3 || getDefaultDayPaper("DAY_3"));
 
       const rawSubs = Array.isArray(pastRes?.data) ? pastRes.data : [];
       const employeeSubs = rawSubs
         .map(mapApiSubmissionToModel)
-        .filter((s) => s && doesSubmissionBelongToEmployee(s, user));
+        .filter((s) => s && doesSubmissionBelongToEmployee(s, currentUser));
 
       const nextSubmittedMap = {};
       const nextSubmittedIds = new Set();
@@ -123,6 +157,8 @@ export default function UpcomingQuestionPapers() {
           nextSubmittedMap.day1 = sub;
         } else if (sub.dayType === "DAY_2" && !nextSubmittedMap.day2) {
           nextSubmittedMap.day2 = sub;
+        } else if (sub.dayType === "DAY_3" && !nextSubmittedMap.day3) {
+          nextSubmittedMap.day3 = sub;
         }
       });
       setSubmittedMap(nextSubmittedMap);
@@ -144,12 +180,17 @@ export default function UpcomingQuestionPapers() {
         calculatedDiff === 1 && !nextSubmittedMap.day2 && d2?.id != null
           ? String(d2.id)
           : null;
+      const shownDay3Id =
+        calculatedDiff === 2 && !nextSubmittedMap.day3 && d3?.id != null
+          ? String(d3.id)
+          : null;
 
       const pendingAssigned = mappedUpcoming.filter((item) => {
         const pid = String(item.paperId);
         if (nextSubmittedIds.has(pid)) return false;
         if (shownDay1Id && pid === shownDay1Id) return false;
         if (shownDay2Id && pid === shownDay2Id) return false;
+        if (shownDay3Id && pid === shownDay3Id) return false;
         return true;
       });
       setAssignedPapers(pendingAssigned);
@@ -163,14 +204,44 @@ export default function UpcomingQuestionPapers() {
     } finally {
       setLoading(false);
     }
-  }, [userKey]);
+  }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        loadData();
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadData, userKey]);
+
+  // Listen for Supervisor paper unlock updates (same-tab event + cross-tab storage sync)
+  useEffect(() => {
+    const syncUnlocks = () => setUnlockMap(getTraineePaperUnlockMap());
+    const handleStorage = (event) => {
+      if (!event.key || event.key === TRAINEE_PAPER_UNLOCK_STORAGE_KEY) {
+        syncUnlocks();
+      }
+    };
+    window.addEventListener(TRAINEE_PAPER_UNLOCK_EVENT, syncUnlocks);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(TRAINEE_PAPER_UNLOCK_EVENT, syncUnlocks);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
 
   // Open paper by fetching fresh full details via GET /api/v1/lms/question-papers/{paper_id}
   const handleAttemptPaper = async (paperKey, summaryPaper) => {
+    const dayNum =
+      paperKey === "day3" ? 3 : paperKey === "day2" ? 2 : paperKey === "day1" ? 1 : null;
+    if (dayNum && !isTraineeDayPaperUnlocked(user, dayNum, unlockMap)) {
+      return;
+    }
+
     setSelectedPaper(paperKey);
     setCurrentStep("paper");
     setSubmitError(null);
@@ -298,10 +369,12 @@ export default function UpcomingQuestionPapers() {
   const handleSaveSchedule = async (scheduleData) => {
     if (submitting) return;
 
+    const isDay3 = selectedPaper === "day3";
     const isDay2 = selectedPaper === "day2";
-    const paperLabel = isDay2 ? "Day 2" : "Day 1";
-    const targetPaper = activePaperDetail || (isDay2 ? day2Paper : day1Paper);
-    const canonicalDayType = isDay2 ? "DAY_2" : "DAY_1";
+    const paperLabel = isDay3 ? "Day 3" : isDay2 ? "Day 2" : "Day 1";
+    const targetPaper =
+      activePaperDetail || (isDay3 ? day3Paper : isDay2 ? day2Paper : day1Paper);
+    const canonicalDayType = isDay3 ? "DAY_3" : isDay2 ? "DAY_2" : "DAY_1";
 
     setSubmitting(true);
     setSubmitError(null);
@@ -379,18 +452,57 @@ export default function UpcomingQuestionPapers() {
   // Check which papers have already been submitted (from backend DB)
   const isDay1Submitted = Boolean(submittedMap.day1);
   const isDay2Submitted = Boolean(submittedMap.day2);
-  const allPapersSubmitted = isDay1Submitted && isDay2Submitted;
+  const isDay3Submitted = Boolean(submittedMap.day3);
+  const allPapersSubmitted = isDay1Submitted && isDay2Submitted && isDay3Submitted;
 
   // Strict Date-Comparison Rules (using joiningDate vs. Today's Date):
-  // Case 1 — Joining Date is Today (diffDays === 0): Display ONLY Day 1 (if not yet submitted).
-  // Case 2 — Joining Date is Yesterday (diffDays === 1): Display ONLY Day 2 (if not yet submitted).
-  // Case 3 — Past or Future Joining Date: Display empty state.
+  // Case 1 — Joining Date is Today (diffDays === 0): Display Day 1 (if not yet submitted).
+  // Case 2 — Joining Date is Yesterday (diffDays === 1): Display Day 2 (if not yet submitted).
+  // Case 3 — 2 Days After Joining (diffDays === 2): Display Day 3 (if not yet submitted).
+  // Case 4 — Beyond Day 3 or Future Joining Date: Display empty state / supervisor-assigned papers.
   const showDay1 = diffDays === 0 && !isDay1Submitted && Boolean(day1Paper);
   const showDay2 = diffDays === 1 && !isDay2Submitted && Boolean(day2Paper);
+  const showDay3 = diffDays === 2 && !isDay3Submitted && Boolean(day3Paper);
   const missingDay1InDb = diffDays === 0 && !isDay1Submitted && !day1Paper;
   const missingDay2InDb = diffDays === 1 && !isDay2Submitted && !day2Paper;
+  const missingDay3InDb = diffDays === 2 && !isDay3Submitted && !day3Paper;
+
+  const isDay1Unlocked = isTraineeDayPaperUnlocked(user, 1, unlockMap);
+  const isDay2Unlocked = isTraineeDayPaperUnlocked(user, 2, unlockMap);
+  const isDay3Unlocked = isTraineeDayPaperUnlocked(user, 3, unlockMap);
+
+  const dailyPaperItems = [
+    {
+      key: "day1",
+      dayNum: 1,
+      show: showDay1,
+      paper: day1Paper,
+      unlocked: isDay1Unlocked,
+      fallbackDesc:
+        "NTF Company History, Overview, 5S, Kaizen, and General Plant Safety.",
+    },
+    {
+      key: "day2",
+      dayNum: 2,
+      show: showDay2,
+      paper: day2Paper,
+      unlocked: isDay2Unlocked,
+      fallbackDesc:
+        "Quality Standards, PPE Guidelines, Defect Types, and Process Discipline.",
+    },
+    {
+      key: "day3",
+      dayNum: 3,
+      show: showDay3,
+      paper: day3Paper,
+      unlocked: isDay3Unlocked,
+      fallbackDesc:
+        "Line Operations, SOP Compliance, First-Piece Approval, Defect Escalation & Final DOJO Readiness.",
+    },
+  ].filter((item) => item.show);
+
   const hasAssignedPapers = assignedPapers.length > 0;
-  const hasPaperToday = showDay1 || showDay2 || hasAssignedPapers;
+  const hasPaperToday = dailyPaperItems.length > 0 || hasAssignedPapers;
 
   // View: Attempting Day 1 or Day 2 Question Paper / Training Schedule
   if (selectedPaper) {
@@ -417,17 +529,23 @@ export default function UpcomingQuestionPapers() {
             <h2 className="text-sm sm:text-base font-bold text-[#0f1f38]">
               {selectedPaper === "assigned"
                 ? activePaperDetail?.title || "Assigned Question Paper"
-                : selectedPaper === "day1"
+                : selectedPaper === "day3"
                   ? currentStep === "schedule"
-                    ? "Training Schedule Sheet (Day 1)"
-                    : activePaperDetail?.title || "Day 1 Question Paper"
-                  : currentStep === "schedule"
-                    ? "Training Schedule Sheet (Day 2)"
-                    : activePaperDetail?.title || "Day 2 Question Paper"}
+                    ? "Training Schedule Sheet (Day 3)"
+                    : activePaperDetail?.title || "Day 3 Question Paper"
+                  : selectedPaper === "day2"
+                    ? currentStep === "schedule"
+                      ? "Training Schedule Sheet (Day 2)"
+                      : activePaperDetail?.title || "Day 2 Question Paper"
+                    : currentStep === "schedule"
+                      ? "Training Schedule Sheet (Day 1)"
+                      : activePaperDetail?.title || "Day 1 Question Paper"}
             </h2>
           </div>
 
-          {(selectedPaper === "day1" || selectedPaper === "day2") && (
+          {(selectedPaper === "day1" ||
+            selectedPaper === "day2" ||
+            selectedPaper === "day3") && (
             <div className="hidden sm:flex items-center space-x-2 text-xs font-medium">
               <span
                 className={`px-2.5 py-1 rounded-md ${
@@ -460,7 +578,12 @@ export default function UpcomingQuestionPapers() {
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
                   <strong>
-                    {selectedPaper === "day2" ? "Day 2" : "Day 1"} Question Paper answers recorded!
+                    {selectedPaper === "day3"
+                      ? "Day 3"
+                      : selectedPaper === "day2"
+                        ? "Day 2"
+                        : "Day 1"}{" "}
+                    Question Paper answers recorded!
                   </strong>{" "}
                   Please fill the Training Schedule sheet below and click <strong>Save</strong> to complete your submission.
                 </span>
@@ -580,6 +703,41 @@ export default function UpcomingQuestionPapers() {
                   />
                 </div>
               )}
+
+              {selectedPaper === "day3" && currentStep === "paper" && (
+                <DynamicDayQuestionPaper
+                  dayType="DAY_3"
+                  paper={activePaperDetail}
+                  initialAnswers={pendingAnswers}
+                  onSubmitSuccess={handlePaperStepComplete}
+                  initialInfo={{
+                    name: displayName,
+                    designation: user?.designation || "Trainee Operator",
+                    qualification: user?.designation || "Trainee Operator",
+                    date: formatDisplayDate(new Date()),
+                    unit:
+                      user?.plant || user?.plantLocation || user?.unit || "Plant 1",
+                  }}
+                />
+              )}
+
+              {selectedPaper === "day3" && currentStep === "schedule" && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs">
+                  <TrainingSchedule
+                    onSave={handleSaveSchedule}
+                    isSaving={submitting}
+                    defaultDetails={{
+                      title: "Day 3 Line Readiness & SOP Training",
+                      trainer: "Line Leader",
+                      date: formatDisplayDate(joiningDate || new Date()),
+                      periodFrom: "09:00 AM",
+                      periodTo: "05:00 PM",
+                      internalExternal: "Internal",
+                      venue: "Plant DOJO Center",
+                    }}
+                  />
+                </div>
+              )}
             </>
           )}
         </div>
@@ -682,23 +840,27 @@ export default function UpcomingQuestionPapers() {
               <span
                 className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
                   diffDays === 0
-                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    ? "bg-sky-50 text-[#0284c7] border border-sky-200"
                     : diffDays === 1
-                      ? "bg-sky-50 text-sky-700 border border-sky-200"
-                      : "bg-slate-100 text-slate-600 border border-slate-200"
+                      ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                      : diffDays === 2
+                        ? "bg-amber-50 text-amber-800 border border-amber-200"
+                        : "bg-slate-100 text-slate-600 border border-slate-200"
                 }`}
               >
                 {diffDays === 0
                   ? "Day 1 (Joining Date)"
                   : diffDays === 1
                     ? "Day 2 (1 Day After Joining)"
-                    : diffDays !== null && diffDays > 1
-                      ? `Day ${diffDays + 1} (Induction Completed)`
-                      : "Scheduled"}
+                    : diffDays === 2
+                      ? "Day 3 (2 Days After Joining)"
+                      : diffDays !== null && diffDays > 2
+                        ? `Day ${diffDays + 1} (3-Day Training Completed)`
+                        : "Scheduled"}
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Question paper action buttons unlock dynamically based on your training day.
+              Daily question papers are locked by default and become available once your supervisor unlocks your Day 1 / Day 2 / Day 3 access.
             </p>
           </div>
         </div>
@@ -729,95 +891,88 @@ export default function UpcomingQuestionPapers() {
             </p>
           </div>
         ) : hasPaperToday ? (
-          /* Structured Row List Layout: strictly shows only today's eligible paper */
+          /* Structured Row List Layout: shows today's eligible daily paper with supervisor lock/unlock control */
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden divide-y divide-slate-100">
-            {/* ROW 1: DAY 1 QUESTION PAPER */}
-            {showDay1 && (
-              <div className="p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors">
+            {dailyPaperItems.map((item) => (
+              <div
+                key={item.key}
+                className={`p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors ${
+                  item.unlocked ? "hover:bg-slate-50/50" : "bg-slate-50/60"
+                }`}
+              >
                 <div className="flex items-start space-x-4">
-                  <div className="w-12 h-12 rounded-xl bg-[#edf3fb] flex items-center justify-center text-[#2563eb] shrink-0 mt-0.5">
-                    <FileText className="w-6 h-6 stroke-[1.8]" />
+                  <div
+                    className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                      item.unlocked
+                        ? "bg-[#edf3fb] text-[#2563eb]"
+                        : "bg-slate-100 text-slate-500 border border-slate-200"
+                    }`}
+                  >
+                    {item.unlocked ? (
+                      <FileText className="w-6 h-6 stroke-[1.8]" />
+                    ) : (
+                      <Lock className="w-6 h-6 stroke-[1.8]" />
+                    )}
                   </div>
                   <div>
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <h3 className="text-base font-bold text-[#0f1f38]">
-                        {day1Paper.title || "Day 1 Question Paper"}
+                        {item.paper?.title || `Day ${item.dayNum} Question Paper`}
                       </h3>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        Available Today (Day 1)
-                      </span>
+                      {item.unlocked ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <Unlock className="w-3 h-3" />
+                          <span>Unlocked • Available Today (Day {item.dayNum})</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                          <Lock className="w-3 h-3" />
+                          <span>Locked • Pending Supervisor Approval</span>
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-500 leading-relaxed max-w-lg">
-                      {day1Paper.description ||
-                        "NTF Company History, Overview, 5S, Kaizen, and General Plant Safety."}
+                      {item.paper?.description || item.fallbackDesc}
                     </p>
+                    {!item.unlocked && (
+                      <p className="text-[11px] font-medium text-amber-700 mt-1.5">
+                        This Day {item.dayNum} paper is locked by default. Ask your supervisor to grant access from Supervisor Portal → Trainee Users.
+                      </p>
+                    )}
                     <div className="flex items-center gap-4 text-[11px] text-slate-400 mt-2 font-medium">
-                      <span>{day1Paper.totalQuestions || 0} Questions</span>
+                      <span>{item.paper?.totalQuestions || 0} Questions</span>
                       <span>•</span>
                       <span>
-                        Duration: {day1Paper.meta?.duration || 30} Mins
+                        Duration: {item.paper?.meta?.duration || 30} Mins
                       </span>
                     </div>
                   </div>
                 </div>
 
                 <div className="shrink-0 w-full sm:w-auto flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => handleAttemptPaper("day1", day1Paper)}
-                    className="w-full sm:w-auto py-2.5 px-5 bg-[#0d254c] hover:bg-[#153466] active:scale-[0.99] text-white font-semibold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
-                  >
-                    <PlayCircle className="w-4 h-4 stroke-[2]" />
-                    <span>Attempt Day 1 Paper</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  {item.unlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => handleAttemptPaper(item.key, item.paper)}
+                      className="w-full sm:w-auto py-2.5 px-5 bg-[#0d254c] hover:bg-[#153466] active:scale-[0.99] text-white font-semibold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
+                    >
+                      <PlayCircle className="w-4 h-4 stroke-[2]" />
+                      <span>Attempt Day {item.dayNum} Paper</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full sm:w-auto py-2.5 px-5 bg-slate-100 text-slate-500 border border-slate-200 font-semibold text-xs rounded-xl flex items-center justify-center space-x-1.5 cursor-not-allowed"
+                    >
+                      <Lock className="w-4 h-4 stroke-[2]" />
+                      <span>Locked by Supervisor</span>
+                    </button>
+                  )}
                 </div>
               </div>
-            )}
-
-            {/* ROW 2: DAY 2 QUESTION PAPER */}
-            {showDay2 && (
-              <div className="p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:bg-slate-50/50 transition-colors">
-                <div className="flex items-start space-x-4">
-                  <div className="w-12 h-12 rounded-xl bg-[#edf3fb] flex items-center justify-center text-[#2563eb] shrink-0 mt-0.5">
-                    <FileText className="w-6 h-6 stroke-[1.8]" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <h3 className="text-base font-bold text-[#0f1f38]">
-                        {day2Paper.title || "Day 2 Question Paper"}
-                      </h3>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        Available Today (Day 2)
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 leading-relaxed max-w-lg">
-                      {day2Paper.description ||
-                        "Quality Standards, PPE Guidelines, Defect Types, and Process Discipline."}
-                    </p>
-                    <div className="flex items-center gap-4 text-[11px] text-slate-400 mt-2 font-medium">
-                      <span>{day2Paper.totalQuestions || 0} Questions</span>
-                      <span>•</span>
-                      <span>
-                        Duration: {day2Paper.meta?.duration || 30} Mins
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="shrink-0 w-full sm:w-auto flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => handleAttemptPaper("day2", day2Paper)}
-                    className="w-full sm:w-auto py-2.5 px-5 bg-[#0d254c] hover:bg-[#153466] active:scale-[0.99] text-white font-semibold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
-                  >
-                    <PlayCircle className="w-4 h-4 stroke-[2]" />
-                    <span>Attempt Day 2 Paper</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
+            ))}
             {/* SUPERVISOR-ASSIGNED QUESTION PAPERS (Per-Employee Isolated) */}
             {assignedPapers.map((ap) => (
               <div
@@ -883,32 +1038,40 @@ export default function UpcomingQuestionPapers() {
                   ? "Today's Day 1 Question Paper Completed!"
                   : diffDays === 1 && isDay2Submitted
                     ? "Today's Day 2 Question Paper Completed!"
-                    : missingDay1InDb
-                      ? "Day 1 Question Paper Not Published Yet"
-                      : missingDay2InDb
-                        ? "Day 2 Question Paper Not Published Yet"
-                        : "No question papers available for today"}
+                    : diffDays === 2 && isDay3Submitted
+                      ? "Today's Day 3 Question Paper Completed!"
+                      : missingDay1InDb
+                        ? "Day 1 Question Paper Not Published Yet"
+                        : missingDay2InDb
+                          ? "Day 2 Question Paper Not Published Yet"
+                          : missingDay3InDb
+                            ? "Day 3 Question Paper Not Published Yet"
+                            : "No question papers available for today"}
             </h3>
 
             <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
               {allPapersSubmitted
-                ? "You have completed both Day 1 and Day 2 question papers. They have been moved to your Past Question Papers repository."
+                ? "You have completed your Day 1, Day 2, and Day 3 question papers. They have been moved to your Past Question Papers repository."
                 : diffDays === 0 && isDay1Submitted
-                  ? "You have already completed and submitted your Day 1 Question Paper today. Day 2 Question Paper will unlock tomorrow."
+                  ? "You have already completed and submitted your Day 1 Question Paper today. Day 2 Question Paper will be available tomorrow."
                   : diffDays === 1 && isDay2Submitted
-                    ? "You have already completed and submitted your Day 2 Question Paper today. You can review your submission under Past Question Papers."
-                    : missingDay1InDb
-                      ? "No active Day 1 Question Paper is currently configured in the database. Please contact your trainer or administrator."
-                      : missingDay2InDb
-                        ? "No active Day 2 Question Paper is currently configured in the database. Please contact your trainer or administrator."
-                        : diffDays !== null && diffDays > 1
-                          ? "Induction question papers are scheduled strictly for Day 1 (joining date) and Day 2 (next day). Because your joining date has passed, there are no active question papers scheduled for today."
-                          : diffDays !== null && diffDays < 0
-                            ? `Your training begins on your official joining date (${formatDisplayDate(joiningDate)}). Your Day 1 Question Paper will unlock on that day.`
-                            : "There are no question papers scheduled for today."}
+                    ? "You have already completed and submitted your Day 2 Question Paper today. Day 3 Question Paper will be available tomorrow."
+                    : diffDays === 2 && isDay3Submitted
+                      ? "You have already completed and submitted your Day 3 Question Paper today. You can review your submission under Past Question Papers."
+                      : missingDay1InDb
+                        ? "No active Day 1 Question Paper is currently configured in the database. Please contact your trainer or administrator."
+                        : missingDay2InDb
+                          ? "No active Day 2 Question Paper is currently configured in the database. Please contact your trainer or administrator."
+                          : missingDay3InDb
+                            ? "No active Day 3 Question Paper is currently configured in the database. Please contact your trainer or administrator."
+                            : diffDays !== null && diffDays > 2
+                              ? "Daily 3-day training question papers are scheduled for Day 1, Day 2, and Day 3. Because your 3-day window has passed, there are no active daily papers scheduled for today."
+                              : diffDays !== null && diffDays < 0
+                                ? `Your training begins on your official joining date (${formatDisplayDate(joiningDate)}). Your Day 1 Question Paper will appear on that day.`
+                                : "There are no question papers scheduled for today."}
             </p>
 
-            {(isDay1Submitted || isDay2Submitted || submittedPaperIds.size > 0) && (
+            {(isDay1Submitted || isDay2Submitted || isDay3Submitted || submittedPaperIds.size > 0) && (
               <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"

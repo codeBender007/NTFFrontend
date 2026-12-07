@@ -771,16 +771,24 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     };
   }, []);
 
-  // Fetch plants when form modal opens if they have not yet been loaded or if errored
+  const modalPlantFetchAttemptedRef = useRef(false);
+
+  // Fetch plants when form modal opens if they have not yet been loaded (at most once per modal open)
   useEffect(() => {
+    if (!formModalOpen) {
+      modalPlantFetchAttemptedRef.current = false;
+      return;
+    }
+
     let cancelled = false;
 
     if (
-      formModalOpen &&
+      !modalPlantFetchAttemptedRef.current &&
       plants.length === 0 &&
       !loadingPlants &&
       !loadingDropdowns
     ) {
+      modalPlantFetchAttemptedRef.current = true;
       const load = async () => {
         if (!cancelled) await fetchPlants();
       };
@@ -973,9 +981,15 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
             navigate("/");
             return;
           }
-          setLoadError(
-            getApiErrorMessage(error, "Unable to load users. Please try again."),
-          );
+          const localUsers = applyRoleDesignationOverrides([]);
+          if (localUsers.length > 0) {
+            setUsers(localUsers);
+            setLoadError("");
+          } else {
+            setLoadError(
+              getApiErrorMessage(error, "Unable to load users. Please try again."),
+            );
+          }
         }
         console.error("Get users API error:", error);
       } finally {
@@ -1028,11 +1042,43 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       );
     };
 
+    const handleUserUpdated = (event) => {
+      const detail = event?.detail;
+      if (!detail || typeof detail !== "object") {
+        setUsers((prev) => applyRoleDesignationOverrides(prev));
+        return;
+      }
+
+      setUsers((prev) => {
+        const dId = detail.id != null ? String(detail.id) : "";
+        const dPay = detail.payCode ? String(detail.payCode).trim().toLowerCase() : "";
+        const dEmail = detail.email ? String(detail.email).trim().toLowerCase() : "";
+
+        let found = false;
+        const updated = prev.map((u) => {
+          const uId = u.id != null ? String(u.id) : "";
+          const uPay = u.payCode ? String(u.payCode).trim().toLowerCase() : "";
+          const uEmail = u.email ? String(u.email).trim().toLowerCase() : "";
+          const isMatch =
+            (dId && uId === dId) ||
+            (dPay && uPay === dPay) ||
+            (dEmail && uEmail === dEmail);
+          if (!isMatch) return u;
+          found = true;
+          return { ...u, ...detail };
+        });
+
+        return found ? updated : [{ ...detail, sno: 1 }, ...updated];
+      });
+    };
+
     window.addEventListener("ntf:user-role-updated", handleRoleSync);
+    window.addEventListener("ntf:user-updated", handleUserUpdated);
     window.addEventListener("storage", handleRoleSync);
 
     return () => {
       window.removeEventListener("ntf:user-role-updated", handleRoleSync);
+      window.removeEventListener("ntf:user-updated", handleUserUpdated);
       window.removeEventListener("storage", handleRoleSync);
     };
   }, [setUsers]);

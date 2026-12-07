@@ -160,6 +160,8 @@ export default function AppRoutes() {
             <Route path="saved-papers" element={<SupervisorPage mode="list" />} />
             <Route path="preview/:id" element={<SupervisorPage mode="preview" />} />
             <Route path="assign-operators" element={<SupervisorPage mode="assign" />} />
+            <Route path="trainee-users" element={<SupervisorPage mode="trainees" />} />
+            <Route path="trainee-users/:daySlug" element={<SupervisorPage mode="trainees" />} />
             <Route path="submitted-papers" element={<SupervisorPage mode="submitted" />} />
             <Route path="*" element={<Navigate to="/supervisor/create" replace />} />
           </Route>

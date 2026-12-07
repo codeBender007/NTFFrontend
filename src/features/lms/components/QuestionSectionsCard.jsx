@@ -57,6 +57,7 @@ const QuestionSectionsCard = ({
           <AddOutlinedIcon sx={{ fontSize: 16 }} />
           Add Section
         </button>
+
       </div>
 
       {/* Sections List */}
@@ -69,11 +70,10 @@ const QuestionSectionsCard = ({
             <div
               key={section.id}
               onClick={() => onSelectSection(section.id)}
-              className={`flex items-center gap-2.5 p-3 rounded-lg border cursor-pointer transition-all group ${
-                active
-                  ? "bg-sky-50/70 border-sky-500 border-l-4 border-l-[#0284c7] shadow-xs"
-                  : "bg-white border-slate-200 hover:border-sky-300 hover:bg-slate-50"
-              }`}
+              className={`flex items-center gap-2.5 p-3 rounded-lg border cursor-pointer transition-all group ${active
+                ? "bg-sky-50/70 border-sky-500 border-l-4 border-l-[#0284c7] shadow-xs"
+                : "bg-white border-slate-200 hover:border-sky-300 hover:bg-slate-50"
+                }`}
             >
               {/* Drag Handle */}
               <DragIndicatorOutlinedIcon
@@ -99,9 +99,8 @@ const QuestionSectionsCard = ({
                 ) : (
                   <>
                     <h3
-                      className={`text-xs font-bold truncate leading-tight ${
-                        active ? "text-[#0284c7]" : "text-slate-900"
-                      }`}
+                      className={`text-xs font-bold truncate leading-tight ${active ? "text-[#0284c7]" : "text-slate-900"
+                        }`}
                     >
                       {section.name || `Section ${String.fromCharCode(65 + idx)}`}
                     </h3>
@@ -135,11 +134,10 @@ const QuestionSectionsCard = ({
 
               {/* Questions Count Badge */}
               <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
-                  active
-                    ? "bg-[#0284c7] text-white"
-                    : "bg-sky-50 text-[#0284c7] border border-sky-200/80 group-hover:bg-sky-100"
-                }`}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${active
+                  ? "bg-[#0284c7] text-white"
+                  : "bg-sky-50 text-[#0284c7] border border-sky-200/80 group-hover:bg-sky-100"
+                  }`}
               >
                 {qCount} {qCount === 1 ? "Q" : "Qs"}
               </span>

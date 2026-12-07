@@ -4,9 +4,390 @@ import { matchesHierarchyFilterValue } from "@/utils/hierarchyCascade";
 import { matchesDateFilterRange } from "@/utils/dateFilterUtils";
 
 export const TRAINEE_STORAGE_KEY = "ntf_lms_trainee_records_v1";
+export const TRAINEE_SEED_FLAG_KEY = "ntf_lms_trainee_seed_initialized_v1";
 
 export const TRAINING_DAY_OPTIONS = ["Day 1", "Day 2", "Day 3"];
+export const TRAINING_STAGE_OPTIONS = ["Day 1", "Day 2", "Day 3", "Completed"];
 export const TRAINING_STATUS_OPTIONS = ["In Progress", "Completed"];
+
+const getOffsetIsoDate = (offsetDays = 0) => {
+  const now = new Date();
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + offsetDays
+  );
+  const yyyy = target.getFullYear();
+  const mm = String(target.getMonth() + 1).padStart(2, "0");
+  const dd = String(target.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+};
+
+/**
+ * Generates 7 realistic sample trainee records spanning all 3-day induction stages:
+ * - Day 1 (In Progress)
+ * - Day 2 (In Progress)
+ * - Day 3 (In Progress)
+ * - Completed (Ready for Assign Dept — 2 records)
+ * - Already Assigned / Disabled (1 record)
+ */
+export const createSeedTrainees = () => {
+  const d0 = getOffsetIsoDate(0);
+  const d1 = getOffsetIsoDate(-1);
+  const d2 = getOffsetIsoDate(-2);
+  const d3 = getOffsetIsoDate(-3);
+  const d4 = getOffsetIsoDate(-4);
+  const d6 = getOffsetIsoDate(-6);
+
+  return [
+    {
+      id: "trainee_seed_901",
+      traineeKey: "pay_trn-901",
+      traineeId: "TRN-901",
+      sno: 1,
+      payCode: "TRN-901",
+      cardNo: "CRD-901",
+      empName: "Aarav Sharma",
+      name: "Aarav Sharma",
+      fatherName: "Rajesh Sharma",
+      dob: "2001-04-12",
+      joiningDate: d0,
+      dateOfJoining: d0,
+      leavingDate: "",
+      companyName: "NTF INDIA PVT LTD",
+      department: "",
+      departmentId: null,
+      subDepartment: "",
+      line: "",
+      machine: "",
+      shift: "Shift A",
+      plant: "",
+      plantId: null,
+      plantLocation: "",
+      grade: "T1",
+      designation: "Trainee",
+      category: "WORKER",
+      gender: "Male",
+      bloodGroup: "O+",
+      maritalStatus: "Single",
+      email: "aarav.sharma@ntfindia.com",
+      number: "9811204501",
+      isDojo: "Yes",
+      firstOfDate: d0,
+      skillLevel: "Level 0",
+      salary: "14500",
+      status: "Active",
+      active: true,
+      trainingDay: "Day 1",
+      trainingStatus: "In Progress",
+      isDepartmentAssigned: false,
+      isMockSeed: true,
+    },
+    {
+      id: "trainee_seed_902",
+      traineeKey: "pay_trn-902",
+      traineeId: "TRN-902",
+      sno: 2,
+      payCode: "TRN-902",
+      cardNo: "CRD-902",
+      empName: "Priya Verma",
+      name: "Priya Verma",
+      fatherName: "Suresh Verma",
+      dob: "2002-07-19",
+      joiningDate: d0,
+      dateOfJoining: d0,
+      leavingDate: "",
+      companyName: "NTF INDIA PVT LTD",
+      department: "",
+      departmentId: null,
+      subDepartment: "",
+      line: "",
+      machine: "",
+      shift: "Shift A",
+      plant: "",
+      plantId: null,
+      plantLocation: "",
+      grade: "T1",
+      designation: "Trainee",
+      category: "WORKER",
+      gender: "Female",
+      bloodGroup: "A+",
+      maritalStatus: "Single",
+      email: "priya.verma@ntfindia.com",
+      number: "9811204502",
+      isDojo: "Yes",
+      firstOfDate: d0,
+      skillLevel: "Level 0",
+      salary: "14500",
+      status: "Active",
+      active: true,
+      trainingDay: "Day 1",
+      trainingStatus: "In Progress",
+      isDepartmentAssigned: false,
+      isMockSeed: true,
+    },
+    {
+      id: "trainee_seed_903",
+      traineeKey: "pay_trn-903",
+      traineeId: "TRN-903",
+      sno: 3,
+      payCode: "TRN-903",
+      cardNo: "CRD-903",
+      empName: "Rohan Deshmukh",
+      name: "Rohan Deshmukh",
+      fatherName: "Anil Deshmukh",
+      dob: "2000-11-05",
+      joiningDate: d1,
+      dateOfJoining: d1,
+      leavingDate: "",
+      companyName: "NTF INDIA PVT LTD",
+      department: "",
+      departmentId: null,
+      subDepartment: "",
+      line: "",
+      machine: "",
+      shift: "Shift B",
+      plant: "",
+      plantId: null,
+      plantLocation: "",
+      grade: "T1",
+      designation: "Trainee",
+      category: "WORKER",
+      gender: "Male",
+      bloodGroup: "B+",
+      maritalStatus: "Single",
+      email: "rohan.deshmukh@ntfindia.com",
+      number: "9811204503",
+      isDojo: "Yes",
+      firstOfDate: d1,
+      skillLevel: "Level 0",
+      salary: "14800",
+      status: "Active",
+      active: true,
+      trainingDay: "Day 2",
+      trainingStatus: "In Progress",
+      isDepartmentAssigned: false,
+      isMockSeed: true,
+    },
+    {
+      id: "trainee_seed_908",
+      traineeKey: "pay_trn-908",
+      traineeId: "TRN-908",
+      sno: 8,
+      payCode: "TRN-908",
+      cardNo: "CRD-908",
+      empName: "Pooja Yadav",
+      name: "Pooja Yadav",
+      fatherName: "Rameshwar Yadav",
+      dob: "2002-03-11",
+      joiningDate: d1,
+      dateOfJoining: d1,
+      leavingDate: "",
+      companyName: "NTF INDIA PVT LTD",
+      department: "",
+      departmentId: null,
+      subDepartment: "",
+      line: "",
+      machine: "",
+      shift: "Shift A",
+      plant: "",
+      plantId: null,
+      plantLocation: "",
+      grade: "T1",
+      designation: "Trainee",
+      category: "WORKER",
+      gender: "Female",
+      bloodGroup: "O+",
+      maritalStatus: "Single",
+      email: "pooja.yadav@ntfindia.com",
+      number: "9811204508",
+      isDojo: "Yes",
+      firstOfDate: d1,
+      skillLevel: "Level 0",
+      salary: "14800",
+      status: "Active",
+      active: true,
+      trainingDay: "Day 2",
+      trainingStatus: "In Progress",
+      isDepartmentAssigned: false,
+      isMockSeed: true,
+    },
+    {
+      id: "trainee_seed_904",
+      traineeKey: "pay_trn-904",
+      traineeId: "TRN-904",
+      sno: 4,
+      payCode: "TRN-904",
+      cardNo: "CRD-904",
+      empName: "Neha Kulkarni",
+      name: "Neha Kulkarni",
+      fatherName: "Prakash Kulkarni",
+      dob: "2001-09-24",
+      joiningDate: d2,
+      dateOfJoining: d2,
+      leavingDate: "",
+      companyName: "NTF INDIA PVT LTD",
+      department: "",
+      departmentId: null,
+      subDepartment: "",
+      line: "",
+      machine: "",
+      shift: "Shift A",
+      plant: "",
+      plantId: null,
+      plantLocation: "",
+      grade: "T1",
+      designation: "Trainee",
+      category: "WORKER",
+      gender: "Female",
+      bloodGroup: "AB+",
+      maritalStatus: "Single",
+      email: "neha.kulkarni@ntfindia.com",
+      number: "9811204504",
+      isDojo: "Yes",
+      firstOfDate: d2,
+      skillLevel: "Level 0",
+      salary: "15000",
+      status: "Active",
+      active: true,
+      trainingDay: "Day 3",
+      trainingStatus: "In Progress",
+      isDepartmentAssigned: false,
+      isMockSeed: true,
+    },
+    {
+      id: "trainee_seed_905",
+      traineeKey: "pay_trn-905",
+      traineeId: "TRN-905",
+      sno: 5,
+      payCode: "TRN-905",
+      cardNo: "CRD-905",
+      empName: "Vikram Patel",
+      name: "Vikram Patel",
+      fatherName: "Mahesh Patel",
+      dob: "2000-02-18",
+      joiningDate: d3,
+      dateOfJoining: d3,
+      leavingDate: "",
+      companyName: "NTF INDIA PVT LTD",
+      department: "",
+      departmentId: null,
+      subDepartment: "",
+      line: "",
+      machine: "",
+      shift: "Shift A",
+      plant: "",
+      plantId: null,
+      plantLocation: "",
+      grade: "T2",
+      designation: "Trainee",
+      category: "WORKER",
+      gender: "Male",
+      bloodGroup: "O+",
+      maritalStatus: "Single",
+      email: "vikram.patel@ntfindia.com",
+      number: "9811204505",
+      isDojo: "Yes",
+      firstOfDate: d3,
+      skillLevel: "Level 1",
+      salary: "15500",
+      status: "Active",
+      active: true,
+      trainingDay: "Day 3",
+      trainingStatus: "Completed",
+      isDepartmentAssigned: false,
+      isMockSeed: true,
+    },
+    {
+      id: "trainee_seed_906",
+      traineeKey: "pay_trn-906",
+      traineeId: "TRN-906",
+      sno: 6,
+      payCode: "TRN-906",
+      cardNo: "CRD-906",
+      empName: "Ananya Nair",
+      name: "Ananya Nair",
+      fatherName: "Ramesh Nair",
+      dob: "2001-12-03",
+      joiningDate: d4,
+      dateOfJoining: d4,
+      leavingDate: "",
+      companyName: "NTF INDIA PVT LTD",
+      department: "",
+      departmentId: null,
+      subDepartment: "",
+      line: "",
+      machine: "",
+      shift: "Shift B",
+      plant: "",
+      plantId: null,
+      plantLocation: "",
+      grade: "T2",
+      designation: "Trainee",
+      category: "WORKER",
+      gender: "Female",
+      bloodGroup: "B+",
+      maritalStatus: "Single",
+      email: "ananya.nair@ntfindia.com",
+      number: "9811204506",
+      isDojo: "Yes",
+      firstOfDate: d4,
+      skillLevel: "Level 1",
+      salary: "15500",
+      status: "Active",
+      active: true,
+      trainingDay: "Day 3",
+      trainingStatus: "Completed",
+      isDepartmentAssigned: false,
+      isMockSeed: true,
+    },
+    {
+      id: "trainee_seed_907",
+      traineeKey: "pay_trn-907",
+      traineeId: "TRN-907",
+      sno: 7,
+      payCode: "TRN-907",
+      cardNo: "CRD-907",
+      empName: "Karan Malhotra",
+      name: "Karan Malhotra",
+      fatherName: "Deepak Malhotra",
+      dob: "1999-08-14",
+      joiningDate: d6,
+      dateOfJoining: d6,
+      leavingDate: "",
+      companyName: "NTF INDIA PVT LTD",
+      department: "Production",
+      departmentId: null,
+      subDepartment: "Assembly",
+      line: "Line 1",
+      machine: "Station 02",
+      shift: "Shift A",
+      plant: "Plant 1",
+      plantId: null,
+      plantLocation: "Plant 1",
+      grade: "O1",
+      designation: "Operator",
+      reportingManager: "Sanjay Mehta",
+      category: "WORKER",
+      gender: "Male",
+      bloodGroup: "A+",
+      maritalStatus: "Married",
+      email: "karan.malhotra@ntfindia.com",
+      number: "9811204507",
+      isDojo: "Yes",
+      firstOfDate: d6,
+      skillLevel: "Level 1",
+      salary: "16500",
+      status: "Active",
+      active: true,
+      trainingDay: "Day 3",
+      trainingStatus: "Completed",
+      isDepartmentAssigned: true,
+      assignedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+      isMockSeed: true,
+    },
+  ];
+};
 
 const PRIVILEGED_DESIGNATIONS = new Set([
   "supervisor",
@@ -16,6 +397,32 @@ const PRIVILEGED_DESIGNATIONS = new Set([
   "super admin",
   "administrator",
 ]);
+
+/**
+ * Resolves a distinct Trainee ID string from a trainee or backend user record.
+ */
+export const resolveTraineeId = (record = {}) => {
+  if (!record || typeof record !== "object") return "";
+  const explicit = record.traineeId ?? record.trainee_id;
+  if (explicit !== null && explicit !== undefined && String(explicit).trim() !== "") {
+    return String(explicit).trim();
+  }
+  const backendId = record.backendUserId;
+  if (
+    backendId !== null &&
+    backendId !== undefined &&
+    String(backendId).trim() !== ""
+  ) {
+    return String(backendId).trim();
+  }
+  if (record.payCode && String(record.payCode).trim() !== "") {
+    return String(record.payCode).trim();
+  }
+  if (record.id !== null && record.id !== undefined && String(record.id).trim() !== "") {
+    return String(record.id).trim();
+  }
+  return "";
+};
 
 /**
  * Generates a stable lookup key for matching trainee state with backend user records.
@@ -97,8 +504,9 @@ export const normalizeTrainingDayNumber = (val) => {
 };
 
 /**
- * Computes normalized 3-day training day ("Day 1" | "Day 2" | "Day 3") and
- * training status ("In Progress" | "Completed") from joiningDate and optional overrides.
+ * Computes normalized 3-day training stage ("Day 1" | "Day 2" | "Day 3" | "Completed")
+ * and training status ("In Progress" | "Completed") from joiningDate compared to today.
+ * Handles missing or invalid joining dates gracefully.
  */
 export const computeTraineeProgress = (record = {}) => {
   const isAssigned = Boolean(
@@ -109,7 +517,14 @@ export const computeTraineeProgress = (record = {}) => {
     return {
       dayNumber: 3,
       trainingDay: "Day 3",
+      trainingStage: "Completed",
       trainingStatus: "Completed",
+      hasJoiningDate: Boolean(
+        parseLocalCalendarDate(
+          record.joiningDate || record.dateOfJoining || record.firstOfDate
+        )
+      ),
+      isCompleted: true,
       isDepartmentAssigned: true,
     };
   }
@@ -126,41 +541,58 @@ export const computeTraineeProgress = (record = {}) => {
   const diffDays = getDaysSinceJoining(
     record.joiningDate || record.dateOfJoining || record.firstOfDate
   );
+  const hasJoiningDate = diffDays !== null;
 
-  let dayNumber = explicitDay;
-  let derivedCompleted = false;
-
-  if (diffDays !== null) {
-    if (diffDays <= 0) {
-      if (!dayNumber) dayNumber = 1;
-    } else if (diffDays === 1) {
-      if (!dayNumber) dayNumber = 2;
-    } else if (diffDays === 2) {
-      if (!dayNumber) dayNumber = 3;
-    } else if (diffDays >= 3) {
-      if (!dayNumber) dayNumber = 3;
-      derivedCompleted = true;
-    }
-  }
-
-  if (!dayNumber) {
-    dayNumber = 1;
-  }
-
+  let dayNumber = 1;
+  let trainingStage = "Day 1";
   let trainingStatus = "In Progress";
-  if (rawStatus === "completed" || rawStatus === "complete") {
-    trainingStatus = "Completed";
+
+  if (hasJoiningDate) {
+    // Joining date is today (or future start date) -> Day 1
+    // 2nd day since joining (diffDays === 1) -> Day 2
+    // 3rd day since joining (diffDays === 2) -> Day 3
+    // 4th day onward (diffDays >= 3) -> Completed
+    if (diffDays <= 0) {
+      dayNumber = 1;
+      trainingStage = "Day 1";
+      trainingStatus = "In Progress";
+    } else if (diffDays === 1) {
+      dayNumber = 2;
+      trainingStage = "Day 2";
+      trainingStatus = "In Progress";
+    } else if (diffDays === 2) {
+      dayNumber = 3;
+      trainingStage = "Day 3";
+      trainingStatus = "In Progress";
+    } else {
+      dayNumber = 3;
+      trainingStage = "Completed";
+      trainingStatus = "Completed";
+    }
+
+    // Respect explicit manual completion if marked Completed earlier
+    if (rawStatus === "completed" || rawStatus === "complete") {
+      dayNumber = 3;
+      trainingStage = "Completed";
+      trainingStatus = "Completed";
+    }
+  } else if (rawStatus === "completed" || rawStatus === "complete") {
     dayNumber = 3;
-  } else if (rawStatus === "in progress" || rawStatus === "in_progress") {
-    trainingStatus = "In Progress";
-  } else if (derivedCompleted) {
+    trainingStage = "Completed";
     trainingStatus = "Completed";
+  } else {
+    dayNumber = explicitDay || 1;
+    trainingStage = `Day ${dayNumber}`;
+    trainingStatus = "In Progress";
   }
 
   return {
     dayNumber,
     trainingDay: `Day ${dayNumber}`,
+    trainingStage,
     trainingStatus,
+    hasJoiningDate,
+    isCompleted: trainingStage === "Completed",
     isDepartmentAssigned: false,
   };
 };
@@ -169,11 +601,32 @@ export const getStoredTraineeMap = () => {
   if (typeof window === "undefined") return {};
   try {
     const raw = localStorage.getItem(TRAINEE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed
-      : {};
+    const parsed = raw ? JSON.parse(raw) : {};
+    const map =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? { ...parsed }
+        : {};
+
+    // Seed sample trainee records once so all training stages & disabled states can be tested immediately
+    const alreadySeeded = localStorage.getItem(TRAINEE_SEED_FLAG_KEY) === "1";
+    const hasSeedRecords = Object.keys(map).some((k) =>
+      k.startsWith("pay_trn-")
+    );
+
+    if (!alreadySeeded && !hasSeedRecords) {
+      createSeedTrainees().forEach((seed) => {
+        if (!map[seed.traineeKey]) {
+          map[seed.traineeKey] = {
+            ...seed,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      });
+      localStorage.setItem(TRAINEE_STORAGE_KEY, JSON.stringify(map));
+      localStorage.setItem(TRAINEE_SEED_FLAG_KEY, "1");
+    }
+
+    return map;
   } catch {
     return {};
   }
@@ -317,13 +770,20 @@ export const mergeBackendUsersWithTrainees = (mappedBackendUsers = []) => {
 
     const progress = computeTraineeProgress(mergedRaw);
     const finalKey = uidKey || payKey || `uid_${u.id}`;
+    const resolvedName = mergedRaw.empName || mergedRaw.name || "";
 
     const normalized = {
       ...mergedRaw,
       traineeKey: finalKey,
+      traineeId: resolveTraineeId(mergedRaw),
+      empName: resolvedName,
+      name: mergedRaw.name || resolvedName,
       dayNumber: progress.dayNumber,
       trainingDay: progress.trainingDay,
+      trainingStage: progress.trainingStage,
       trainingStatus: progress.trainingStatus,
+      hasJoiningDate: progress.hasJoiningDate,
+      isCompleted: progress.isCompleted,
       isDepartmentAssigned: progress.isDepartmentAssigned,
     };
 
@@ -346,13 +806,20 @@ export const mergeBackendUsersWithTrainees = (mappedBackendUsers = []) => {
     }
 
     const progress = computeTraineeProgress(entry);
+    const resolvedName = entry.empName || entry.name || "";
     resultByKey.set(entryKey, {
       ...entry,
       id: entry.backendUserId ?? entry.id ?? entryKey,
       traineeKey: entryKey,
+      traineeId: resolveTraineeId(entry),
+      empName: resolvedName,
+      name: entry.name || resolvedName,
       dayNumber: progress.dayNumber,
       trainingDay: progress.trainingDay,
+      trainingStage: progress.trainingStage,
       trainingStatus: progress.trainingStatus,
+      hasJoiningDate: progress.hasJoiningDate,
+      isCompleted: progress.isCompleted,
       isDepartmentAssigned: progress.isDepartmentAssigned,
     });
   });
@@ -401,10 +868,19 @@ export const filterTrainees = (
     }
 
     if (trainingStatusFilter) {
+      const stage = trainee.trainingStage || trainee.trainingStatus;
       if (trainingStatusFilter === "Assigned") {
         if (!trainee.isDepartmentAssigned) return false;
+      } else if (
+        trainingStatusFilter === "Day 1" ||
+        trainingStatusFilter === "Day 2" ||
+        trainingStatusFilter === "Day 3"
+      ) {
+        if (stage !== trainingStatusFilter || trainee.isDepartmentAssigned) {
+          return false;
+        }
       } else if (trainingStatusFilter === "Completed") {
-        if (trainee.trainingStatus !== "Completed" || trainee.isDepartmentAssigned) {
+        if (stage !== "Completed" || trainee.isDepartmentAssigned) {
           return false;
         }
       } else if (trainingStatusFilter === "In Progress") {
@@ -415,8 +891,11 @@ export const filterTrainees = (
     }
 
     const text = [
+      trainee.traineeId,
+      trainee.name,
       ...USER_COLUMNS.map((col) => trainee[col.key]),
       trainee.trainingDay,
+      trainee.trainingStage,
       trainee.trainingStatus,
       trainee.isDepartmentAssigned ? "assigned completed disabled" : "",
     ]
