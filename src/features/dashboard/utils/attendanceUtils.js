@@ -68,6 +68,28 @@ export const extractArrayFromPayload = (responseOrPayload, preferredKeys = []) =
   return []
 }
 
+/**
+ * Extracts total record count from a paginated attendance API response.
+ */
+export const extractAttendanceTotal = (responseOrPayload, fallbackLength = 0) => {
+  const payload = extractPayloadData(responseOrPayload)
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return fallbackLength
+  }
+
+  const rawTotal =
+    payload.total ??
+    payload.totalCount ??
+    payload.total_count ??
+    payload.count ??
+    payload.data?.total ??
+    payload.data?.totalCount ??
+    payload.data?.total_count
+
+  const parsed = Number(rawTotal)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallbackLength
+}
+
 const isNumericId = (val) => /^\d+$/.test(String(val ?? '').trim())
 
 const assignHierarchyQueryParam = (params, idKey, nameKey, rawValue, rawNameValue) => {
@@ -348,6 +370,39 @@ const parseShiftMark = (entry) => {
     a: firstHalf || rawStatus || '-',
     b: secondHalf || rawStatus || '-',
   }
+}
+
+/**
+ * Returns Tailwind CSS classes for an attendance shift status badge (P, A, WO, HLD, leaves).
+ */
+const STATUS_BADGE_MAP = {
+  P: 'bg-emerald-50 text-emerald-700 border-emerald-200/90 hover:bg-emerald-100',
+  PRESENT: 'bg-emerald-50 text-emerald-700 border-emerald-200/90 hover:bg-emerald-100',
+  A: 'bg-rose-50 text-rose-700 border-rose-300 font-bold hover:bg-rose-100',
+  ABSENT: 'bg-rose-50 text-rose-700 border-rose-300 font-bold hover:bg-rose-100',
+  HLD: 'bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100',
+  POH: 'bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100',
+  HOLIDAY: 'bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100',
+  HD: 'bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100',
+  HALF_DAY: 'bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100',
+  MIS: 'bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100',
+  MIS_PUNCH: 'bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100',
+  WO: 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200',
+  POW: 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200',
+  WEEKLY_OFF: 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200',
+  CL: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
+  EL: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
+  SL: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
+  ML: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
+  PL: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
+  LEAVE: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100',
+}
+
+const DEFAULT_BADGE_CLASS = 'bg-slate-50 text-slate-600 border-slate-200'
+
+export const getStatusBadgeClass = (val) => {
+  const key = String(val || '').trim().toUpperCase()
+  return STATUS_BADGE_MAP[key] || DEFAULT_BADGE_CLASS
 }
 
 /**

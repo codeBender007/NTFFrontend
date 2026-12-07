@@ -26,7 +26,11 @@ export const toDateInputValue = (val) => {
   if (!val) return "";
   const str = String(val).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.substring(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}[T\s]/.test(str)) return str.substring(0, 10);
+  const ymdParts = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (ymdParts) {
+    return `${ymdParts[1]}-${ymdParts[2].padStart(2, "0")}-${ymdParts[3].padStart(2, "0")}`;
+  }
   const parts = str.split(/[-/]/);
   if (parts.length === 3 && parts[2].length === 4) {
     const day = parts[0].padStart(2, "0");
@@ -35,6 +39,343 @@ export const toDateInputValue = (val) => {
     return `${year}-${month}-${day}`;
   }
   return str;
+};
+
+export const toApiDateOrNull = (val) => {
+  if (val === null || val === undefined) return null;
+  const trimmed = String(val).trim();
+  if (!trimmed) return null;
+  const normalized = toDateInputValue(trimmed);
+  return /^\d{4}-\d{2}-\d{2}$/.test(normalized) ? normalized : trimmed;
+};
+
+export const USER_UPDATE_ALLOWED_KEYS = Object.freeze([
+  "sno",
+  "payCode",
+  "cardNo",
+  "empName",
+  "dob",
+  "dateOfJoining",
+  "leavingDate",
+  "plantId",
+  "plantLocation",
+  "departmentId",
+  "departmentName",
+  "subDepartmentId",
+  "subDepartmentName",
+  "lineId",
+  "lineName",
+  "machineId",
+  "machineName",
+  "shift",
+  "companyName",
+  "category",
+  "grade",
+  "designation",
+  "skillLevel",
+  "isDojo",
+  "firstOfDay",
+  "gender",
+  "bloodGroup",
+  "fatherName",
+  "maritalStatus",
+  "email",
+  "mobileNo",
+  "address",
+  "states",
+  "pinCode",
+  "bankAccount",
+  "salary",
+  "hra",
+  "pfNo",
+  "panNo",
+  "esiNo",
+  "aadharNo",
+  "role",
+  "roleId",
+  "active",
+  "password",
+]);
+
+const hasAnyDefinedKey = (obj, keys) =>
+  Boolean(
+    obj &&
+      typeof obj === "object" &&
+      keys.some(
+        (key) =>
+          Object.prototype.hasOwnProperty.call(obj, key) &&
+          obj[key] !== undefined,
+      ),
+  );
+
+const toNullableTrimmed = (val) => {
+  if (val === null || val === undefined) return null;
+  const text = String(val).trim();
+  return text === "" ? null : text;
+};
+
+const toNullableNumberOrNull = (val) => {
+  if (val === null || val === undefined || String(val).trim() === "") {
+    return null;
+  }
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
+
+const toNullableIntOrNull = (val) => {
+  const num = toNullableNumberOrNull(val);
+  return num !== null && Number.isInteger(num) ? num : num !== null ? Math.trunc(num) : null;
+};
+
+/**
+ * Strict allow-list sanitizer for PUT /api/v1/lms/users/{user_id}.
+ * Constructs a brand-new object containing ONLY keys permitted by the backend UserUpdate schema,
+ * mapping aliases into canonical keys and formatting dates cleanly (`YYYY-MM-DD` or `null`).
+ */
+export const buildUserUpdatePayload = (rawUser = {}) => {
+  const raw = rawUser && typeof rawUser === "object" ? rawUser : {};
+  const sanitized = {};
+
+  if (hasAnyDefinedKey(raw, ["sno"])) {
+    sanitized.sno = toNullableIntOrNull(raw.sno);
+  }
+  if (hasAnyDefinedKey(raw, ["payCode", "paycode", "pay_code"])) {
+    sanitized.payCode = toNullableTrimmed(
+      raw.payCode ?? raw.paycode ?? raw.pay_code,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["cardNo", "card_no"])) {
+    sanitized.cardNo = toNullableTrimmed(raw.cardNo ?? raw.card_no);
+  }
+  if (hasAnyDefinedKey(raw, ["empName", "emp_name", "name"])) {
+    const cleanName = String(
+      raw.empName ?? raw.emp_name ?? raw.name ?? "",
+    ).trim();
+    if (cleanName) {
+      sanitized.empName = cleanName;
+    }
+  }
+  if (hasAnyDefinedKey(raw, ["dob", "date_of_birth"])) {
+    sanitized.dob = toApiDateOrNull(raw.dob ?? raw.date_of_birth);
+  }
+  if (
+    hasAnyDefinedKey(raw, [
+      "dateOfJoining",
+      "joiningDate",
+      "date_of_joining",
+      "joining_date",
+    ])
+  ) {
+    sanitized.dateOfJoining = toApiDateOrNull(
+      raw.dateOfJoining ??
+        raw.joiningDate ??
+        raw.date_of_joining ??
+        raw.joining_date,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["leavingDate", "leaving_date"])) {
+    sanitized.leavingDate = toApiDateOrNull(
+      raw.leavingDate ?? raw.leaving_date,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["plantId", "plant_id"])) {
+    sanitized.plantId = toNullableIntOrNull(raw.plantId ?? raw.plant_id);
+  }
+  if (hasAnyDefinedKey(raw, ["plantLocation", "plant_location"])) {
+    sanitized.plantLocation = toNullableTrimmed(
+      raw.plantLocation ?? raw.plant_location,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["departmentId", "department_id"])) {
+    sanitized.departmentId = toNullableIntOrNull(
+      raw.departmentId ?? raw.department_id,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["departmentName", "department_name", "department"])) {
+    sanitized.departmentName = toNullableTrimmed(
+      raw.departmentName ?? raw.department_name ?? raw.department,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["subDepartmentId", "sub_department_id"])) {
+    sanitized.subDepartmentId = toNullableIntOrNull(
+      raw.subDepartmentId ?? raw.sub_department_id,
+    );
+  }
+  if (
+    hasAnyDefinedKey(raw, [
+      "subDepartmentName",
+      "sub_department_name",
+      "subDepartment",
+      "sub_department",
+    ])
+  ) {
+    sanitized.subDepartmentName = toNullableTrimmed(
+      raw.subDepartmentName ??
+        raw.sub_department_name ??
+        raw.subDepartment ??
+        raw.sub_department,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["lineId", "line_id"])) {
+    sanitized.lineId = toNullableIntOrNull(raw.lineId ?? raw.line_id);
+  }
+  if (hasAnyDefinedKey(raw, ["lineName", "line_name", "line"])) {
+    sanitized.lineName = toNullableTrimmed(
+      raw.lineName ?? raw.line_name ?? raw.line,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["machineId", "machine_id"])) {
+    sanitized.machineId = toNullableIntOrNull(raw.machineId ?? raw.machine_id);
+  }
+  if (hasAnyDefinedKey(raw, ["machineName", "machine_name", "machine"])) {
+    sanitized.machineName = toNullableTrimmed(
+      raw.machineName ?? raw.machine_name ?? raw.machine,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["shift"])) {
+    sanitized.shift = toNullableTrimmed(raw.shift);
+  }
+  if (hasAnyDefinedKey(raw, ["companyName", "company_name"])) {
+    sanitized.companyName = toNullableTrimmed(
+      raw.companyName ?? raw.company_name,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["category"])) {
+    sanitized.category = toNullableTrimmed(raw.category);
+  }
+  if (hasAnyDefinedKey(raw, ["grade"])) {
+    sanitized.grade = toNullableTrimmed(raw.grade);
+  }
+  if (hasAnyDefinedKey(raw, ["designation"])) {
+    sanitized.designation = toNullableTrimmed(raw.designation);
+  }
+  if (hasAnyDefinedKey(raw, ["skillLevel", "skill_level"])) {
+    sanitized.skillLevel = toNullableTrimmed(
+      raw.skillLevel ?? raw.skill_level,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["isDojo", "is_dojo"])) {
+    const dojoRaw = raw.isDojo ?? raw.is_dojo;
+    sanitized.isDojo =
+      dojoRaw === true ||
+      dojoRaw === 1 ||
+      String(dojoRaw).trim().toLowerCase() === "yes" ||
+      String(dojoRaw).trim().toLowerCase() === "true";
+  }
+  if (
+    hasAnyDefinedKey(raw, [
+      "firstOfDay",
+      "firstOfDate",
+      "first_of_day",
+      "first_of_date",
+    ])
+  ) {
+    sanitized.firstOfDay = toApiDateOrNull(
+      raw.firstOfDay ??
+        raw.firstOfDate ??
+        raw.first_of_day ??
+        raw.first_of_date,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["gender"])) {
+    sanitized.gender = toNullableTrimmed(raw.gender);
+  }
+  if (hasAnyDefinedKey(raw, ["bloodGroup", "blood_group"])) {
+    sanitized.bloodGroup = toNullableTrimmed(
+      raw.bloodGroup ?? raw.blood_group,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["fatherName", "father_name"])) {
+    sanitized.fatherName = toNullableTrimmed(
+      raw.fatherName ?? raw.father_name,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["maritalStatus", "maritalState", "marital_status"])) {
+    sanitized.maritalStatus = toNullableTrimmed(
+      raw.maritalStatus ?? raw.maritalState ?? raw.marital_status,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["email"])) {
+    const cleanEmail = toNullableTrimmed(raw.email);
+    if (cleanEmail === null) {
+      sanitized.email = null;
+    } else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      sanitized.email = cleanEmail;
+    }
+  }
+  if (hasAnyDefinedKey(raw, ["mobileNo", "mobile_no", "number", "phone"])) {
+    sanitized.mobileNo = toNullableTrimmed(
+      raw.mobileNo ?? raw.mobile_no ?? raw.number ?? raw.phone,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["address"])) {
+    sanitized.address = toNullableTrimmed(raw.address);
+  }
+  if (hasAnyDefinedKey(raw, ["states", "state"])) {
+    sanitized.states = toNullableTrimmed(raw.states ?? raw.state);
+  }
+  if (hasAnyDefinedKey(raw, ["pinCode", "pin_code", "pincode"])) {
+    sanitized.pinCode = toNullableTrimmed(
+      raw.pinCode ?? raw.pin_code ?? raw.pincode,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["bankAccount", "bank_account"])) {
+    sanitized.bankAccount = toNullableTrimmed(
+      raw.bankAccount ?? raw.bank_account,
+    );
+  }
+  if (hasAnyDefinedKey(raw, ["salary"])) {
+    sanitized.salary = toNullableNumberOrNull(raw.salary);
+  }
+  if (hasAnyDefinedKey(raw, ["hra"])) {
+    sanitized.hra = toNullableNumberOrNull(raw.hra);
+  }
+  if (hasAnyDefinedKey(raw, ["pfNo", "pf_no"])) {
+    sanitized.pfNo = toNullableTrimmed(raw.pfNo ?? raw.pf_no);
+  }
+  if (hasAnyDefinedKey(raw, ["panNo", "pan_no"])) {
+    sanitized.panNo = toNullableTrimmed(raw.panNo ?? raw.pan_no);
+  }
+  if (hasAnyDefinedKey(raw, ["esiNo", "esi_no"])) {
+    sanitized.esiNo = toNullableTrimmed(raw.esiNo ?? raw.esi_no);
+  }
+  if (hasAnyDefinedKey(raw, ["aadharNo", "aadhar_no"])) {
+    sanitized.aadharNo = toNullableTrimmed(raw.aadharNo ?? raw.aadhar_no);
+  }
+  if (hasAnyDefinedKey(raw, ["role"])) {
+    sanitized.role = toNullableTrimmed(raw.role);
+  }
+  if (hasAnyDefinedKey(raw, ["roleId", "role_id"])) {
+    sanitized.roleId = toNullableIntOrNull(raw.roleId ?? raw.role_id);
+  }
+  if (hasAnyDefinedKey(raw, ["active", "is_active", "status"])) {
+    const activeRaw = raw.active ?? raw.is_active;
+    if (activeRaw !== undefined && activeRaw !== null) {
+      sanitized.active = !(
+        activeRaw === false ||
+        activeRaw === 0 ||
+        String(activeRaw).trim().toLowerCase() === "false"
+      );
+    } else if (raw.status !== undefined) {
+      sanitized.active =
+        String(raw.status).trim().toLowerCase() !== "inactive";
+    }
+  }
+  if (hasAnyDefinedKey(raw, ["password"])) {
+    const cleanPassword = toNullableTrimmed(raw.password);
+    if (cleanPassword !== null) {
+      sanitized.password = cleanPassword;
+    }
+  }
+
+  // Final strict allow-list pass guaranteeing no extra keys can ever leak
+  const strictOutput = {};
+  for (const allowedKey of USER_UPDATE_ALLOWED_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(sanitized, allowedKey)) {
+      strictOutput[allowedKey] = sanitized[allowedKey];
+    }
+  }
+  return strictOutput;
 };
 
 export const getUserDepartmentOptions = (users) =>
@@ -369,7 +710,7 @@ export const applyRoleDesignationOverrides = (usersList = []) => {
   // First apply general user local overrides (empName, payCode, joiningDate, _localAdded, etc.)
   const withUserOverrides = applyUserLocalOverrides(usersList);
   if (withUserOverrides.length === 0) return withUserOverrides;
-  
+
   const overrides = getRoleDesignationOverrides();
   if (!overrides || Object.keys(overrides).length === 0) return withUserOverrides;
 

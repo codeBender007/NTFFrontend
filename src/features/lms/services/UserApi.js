@@ -1,7 +1,11 @@
 import api from "../../../api/axios.js";
 import DepartmentApi from "./DepartmentApi.js";
 import { extractDepartmentInfo } from "../../auth/utils/authStorage.js";
-import { applyRoleDesignationOverrides, isUserInactive } from "../utils/userUtils.js";
+import {
+  applyRoleDesignationOverrides,
+  buildUserUpdatePayload,
+  isUserInactive,
+} from "../utils/userUtils.js";
 
 const toSafeStr = (val) => {
   if (val === null || val === undefined) return "";
@@ -500,7 +504,7 @@ const UserApi = {
 
   // PUT - /lms/users/{userId}
   updateUser: (userId, userData) =>
-    api.put(`/lms/users/${userId}`, userData),
+    api.put(`/lms/users/${userId}`, buildUserUpdatePayload(userData)),
 
   // DELETE - /lms/users/{userId}
   deleteUser: (userId) => api.delete(`/lms/users/${userId}`),

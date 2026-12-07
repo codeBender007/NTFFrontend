@@ -1,9 +1,23 @@
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { isAuthenticated, isEmployee, isSupervisor } from '@/features/auth/utils/authStorage.js'
+import RouteErrorBoundary from '@/components/RouteErrorBoundary.jsx'
 
 // Auth Pages (Eagerly loaded for instant login performance)
 import Login from '@/features/auth/pages/Login.jsx'
+
+// Retries a lazy route import once after brief pause if Vite is finalizing optimizeDeps
+const lazyWithRetry = (importer) =>
+  lazy(async () => {
+    try {
+      return await importer()
+    } catch (err) {
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      return importer().catch(() => {
+        throw err
+      })
+    }
+  })
 
 // Route-level loading spinner for on-demand lazy chunks
 const PageLoader = () => (
@@ -29,9 +43,9 @@ const PastQuestionPapers = lazy(() => import('@/features/employee/pages/PastQues
 const UpcomingQuestionPapers = lazy(() => import('@/features/employee/pages/UpcomingQuestionPapers.jsx'))
 
 // Section 1: Dashboard Feature Pages
-const Dashboard = lazy(() => import('@/features/dashboard/pages/Dashboard.jsx'))
-const Attendance = lazy(() => import('@/features/dashboard/pages/Attendance.jsx'))
-const Requirement = lazy(() => import('@/features/dashboard/pages/Requirement.jsx'))
+const Dashboard = lazyWithRetry(() => import('@/features/dashboard/pages/Dashboard.jsx'))
+const Attendance = lazyWithRetry(() => import('@/features/dashboard/pages/Attendance.jsx'))
+const Requirement = lazyWithRetry(() => import('@/features/dashboard/pages/Requirement.jsx'))
 
 // Section 2: LMS Layout & Feature Pages
 const LMSLayout = lazy(() => import('@/layouts/LMSLayout.jsx'))
@@ -136,8 +150,9 @@ function RootRoute() {
 
 export default function AppRoutes() {
   return (
-    <Suspense fallback={<PageLoader />}>
-      <Routes>
+    <RouteErrorBoundary>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
         {/* Root Route */}
         <Route path="/" element={<RootRoute />} />
 
@@ -248,7 +263,8 @@ export default function AppRoutes() {
 
         {/* Global Fallback Redirect */}
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Suspense>
+        </Routes>
+      </Suspense>
+    </RouteErrorBoundary>
   )
 }

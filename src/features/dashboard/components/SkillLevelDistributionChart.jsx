@@ -1,34 +1,42 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo, useCallback } from 'react'
 import { BarChart2 } from 'lucide-react'
 import ScrollableChartFrame from './ScrollableChartFrame.jsx'
+import ChartStateBody from './ChartStateBody.jsx'
+import { computeNiceAxisScale } from '../utils/dashboardChartUtils.js'
 
-const DEFAULT_SKILL_DATA = [
-  { level: 'L 0', actual: 80, present: 65 },
-  { level: 'L 1', actual: 65, present: 50 },
-  { level: 'L 2', actual: 90, present: 72 },
-  { level: 'L 3', actual: 70, present: 58 },
+const SERIES = [
+  { key: 'actual', label: 'Actual', color: '#1d4ed8' },
+  { key: 'present', label: 'Present', color: '#38bdf8' },
 ]
 
-export default function SkillLevelDistributionChart({ data, height = 230 }) {
+function SkillLevelDistributionChart({
+  data,
+  loading = false,
+  error = '',
+  onRetry,
+  height = 230,
+}) {
   const [hovered, setHovered] = useState(null)
 
-  const chartData =
-    data === undefined || data === null
-      ? DEFAULT_SKILL_DATA
-      : Array.isArray(data)
-        ? data
-        : []
-
-  const series = [
-    { key: 'actual', label: 'Actual', color: '#1d4ed8' },
-    { key: 'present', label: 'Present', color: '#38bdf8' },
-  ]
+  const chartData = useMemo(() => (Array.isArray(data) ? data : []), [data])
+  const series = SERIES
+  const clearHover = useCallback(() => setHovered(null), [])
 
   const padding = { top: 32, right: 16, bottom: 34, left: 8 }
   const chartHeight = height - padding.top - padding.bottom
 
-  const maxY = 100
-  const yTicks = [100, 80, 60, 40, 20, 0]
+  const { maxY, yTicks } = useMemo(() => {
+    let peakVal = 0
+    for (let i = 0; i < chartData.length; i += 1) {
+      const d = chartData[i]
+      const a = Number(d?.actual) || 0
+      const p = Number(d?.present) || 0
+      if (a > peakVal) peakVal = a
+      if (p > peakVal) peakVal = p
+    }
+    return computeNiceAxisScale(peakVal, 10, 5)
+  }, [chartData])
+  const enableBarTransition = chartData.length <= 20
 
   const getY = (val) => padding.top + chartHeight - (val / maxY) * chartHeight
   const getBarHeight = (val) => (val / maxY) * chartHeight
@@ -57,11 +65,13 @@ export default function SkillLevelDistributionChart({ data, height = 230 }) {
       </div>
 
       {/* Main Content */}
-      {chartData.length === 0 ? (
-        <div className="flex h-[180px] items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 my-2">
-          No skill level distribution data available.
-        </div>
-      ) : (
+      <ChartStateBody
+        loading={loading}
+        error={error}
+        isEmpty={chartData.length === 0}
+        emptyMessage="No skill level distribution data available."
+        onRetry={onRetry}
+      >
         <ScrollableChartFrame
           height={height}
           yAxisWidth={38}
@@ -70,7 +80,7 @@ export default function SkillLevelDistributionChart({ data, height = 230 }) {
           pointCount={chartData.length}
           minPointWidth={minPointWidth}
           fallbackWidth={460}
-          onClearHover={() => setHovered(null)}
+          onClearHover={clearHover}
           tooltip={
             hovered !== null && chartData[hovered.idx]
               ? {
@@ -98,6 +108,15 @@ export default function SkillLevelDistributionChart({ data, height = 230 }) {
                           </span>
                         </div>
                       ))}
+                      {chartData[hovered.idx].percentage !== undefined &&
+                        chartData[hovered.idx].percentage !== null && (
+                          <div className="flex items-center justify-between space-x-3 text-xs py-0.5 border-t border-slate-700/70 mt-1 pt-1">
+                            <span className="text-slate-300 font-medium">Present %:</span>
+                            <span className="font-bold text-sky-300 text-xs">
+                              {chartData[hovered.idx].percentage}%
+                            </span>
+                          </div>
+                        )}
                     </>
                   ),
                 }
@@ -187,7 +206,7 @@ export default function SkillLevelDistributionChart({ data, height = 230 }) {
                               fill={s.color}
                               rx="3"
                               opacity={hovered === null || isHovered ? 1 : 0.85}
-                              className="transition-opacity"
+                              className={enableBarTransition ? 'transition-opacity' : undefined}
                             />
                           </g>
                         )
@@ -221,8 +240,16 @@ export default function SkillLevelDistributionChart({ data, height = 230 }) {
                       fillOpacity="0"
                       style={{ pointerEvents: 'all' }}
                       className="cursor-pointer"
-                      onMouseEnter={() => setHovered({ idx: groupIdx, centerX: groupCenterX })}
-                      onMouseMove={() => setHovered({ idx: groupIdx, centerX: groupCenterX })}
+                      onMouseEnter={() =>
+                        setHovered((prev) =>
+                          prev?.idx === groupIdx ? prev : { idx: groupIdx, centerX: groupCenterX }
+                        )
+                      }
+                      onMouseMove={() =>
+                        setHovered((prev) =>
+                          prev?.idx === groupIdx ? prev : { idx: groupIdx, centerX: groupCenterX }
+                        )
+                      }
                     />
                   )
                 })}
@@ -230,7 +257,7 @@ export default function SkillLevelDistributionChart({ data, height = 230 }) {
             )
           }}
         </ScrollableChartFrame>
-      )}
+      </ChartStateBody>
 
       {/* Legend */}
       <div className="flex items-center justify-center space-x-6 pt-2.5 border-t border-slate-100/90">
@@ -250,3 +277,5 @@ export default function SkillLevelDistributionChart({ data, height = 230 }) {
     </div>
   )
 }
+
+export default React.memo(SkillLevelDistributionChart)

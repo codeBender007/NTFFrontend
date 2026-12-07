@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react'
  * scrollable plot area scaled by data length (1:1 pixel SVG coordinates),
  * and an unclipped floating tooltip.
  */
-export default function ScrollableChartFrame({
+const ScrollableChartFrame = React.memo(function ScrollableChartFrame({
   height = 220,
   yAxisWidth = 38,
   yTicks = [],
@@ -18,6 +18,7 @@ export default function ScrollableChartFrame({
   children,
 }) {
   const scrollRef = useRef(null)
+  const scrollLeftRef = useRef(0)
   const [viewportWidth, setViewportWidth] = useState(fallbackWidth)
   const [scrollLeft, setScrollLeft] = useState(0)
 
@@ -57,11 +58,15 @@ export default function ScrollableChartFrame({
 
   const handleScroll = (e) => {
     const nextScrollLeft = e.currentTarget.scrollLeft
-    setScrollLeft((prev) => (prev === nextScrollLeft ? prev : nextScrollLeft))
+    scrollLeftRef.current = nextScrollLeft
+    if (tooltip) {
+      setScrollLeft((prev) => (prev === nextScrollLeft ? prev : nextScrollLeft))
+    }
   }
 
+  const activeScrollLeft = tooltip ? scrollLeftRef.current || scrollLeft : scrollLeft
   const totalWidth = (viewportWidth || fallbackWidth) + yAxisWidth
-  const rawLeft = tooltip ? yAxisWidth + tooltip.x - scrollLeft : 0
+  const rawLeft = tooltip ? yAxisWidth + tooltip.x - activeScrollLeft : 0
   const clampedLeft = Math.max(88, Math.min(Math.max(180, totalWidth - 88), rawLeft))
 
   return (
@@ -130,4 +135,6 @@ export default function ScrollableChartFrame({
       )}
     </div>
   )
-}
+})
+
+export default ScrollableChartFrame

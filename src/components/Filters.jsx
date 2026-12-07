@@ -58,7 +58,7 @@ const DEFAULT_SHIFTS = [
 
 const EMPTY_OPTIONS = Object.freeze([])
 
-export default function Filters({
+function Filters({
   // Dashboard interface
   filters: propFilters,
   onFilterChange,
@@ -372,8 +372,13 @@ export default function Filters({
       }
     }
 
-    fetchPlants()
+    const timer = setTimeout(() => {
+      if (isMounted && !controller.signal.aborted) {
+        fetchPlants()
+      }
+    }, 80)
     return () => {
+      clearTimeout(timer)
       isMounted = false
       controller.abort()
     }
@@ -1226,3 +1231,5 @@ export default function Filters({
     </div>
   )
 }
+
+export default React.memo(Filters)

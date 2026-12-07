@@ -1,13 +1,14 @@
 import React from 'react'
 import { Filter, Maximize2, MoreHorizontal } from 'lucide-react'
 
-export default function OperatorsRequiredVsAvailable() {
-  const levels = [
-    { level: 'L1', required: 8, available: 8 },
-    { level: 'L2', required: 25, available: 24 },
-    { level: 'L3', required: 25, available: 25 },
-    { level: 'L4', required: 25, available: 25 },
-  ]
+const LEVELS = [
+  { level: 'L1', required: 8, available: 8 },
+  { level: 'L2', required: 25, available: 24 },
+  { level: 'L3', required: 25, available: 25 },
+  { level: 'L4', required: 25, available: 25 },
+]
+
+function OperatorsRequiredVsAvailable() {
 
   return (
     <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4 flex flex-col justify-between transition-all hover:shadow-sm select-none">
@@ -23,7 +24,7 @@ export default function OperatorsRequiredVsAvailable() {
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
         {/* Left Column: Required (L1 to L4) */}
         <div className="flex flex-col space-y-2.5">
-          {levels.map((item) => (
+          {LEVELS.map((item) => (
             <div
               key={`${item.level}-req`}
               className="bg-[#f1f5f9] border border-slate-200/80 rounded-lg py-2.5 px-2 text-center shadow-2xs transition-transform hover:-translate-y-0.5"
@@ -40,7 +41,7 @@ export default function OperatorsRequiredVsAvailable() {
 
         {/* Right Column: Available (L1 to L4) */}
         <div className="flex flex-col space-y-2.5">
-          {levels.map((item) => (
+          {LEVELS.map((item) => (
             <div
               key={`${item.level}-avail`}
               className="bg-[#faf1e8] border border-[#f3d9c4] rounded-lg py-2.5 px-2 text-center shadow-2xs transition-transform hover:-translate-y-0.5"
@@ -83,3 +84,5 @@ export default function OperatorsRequiredVsAvailable() {
     </div>
   )
 }
+
+export default React.memo(OperatorsRequiredVsAvailable)

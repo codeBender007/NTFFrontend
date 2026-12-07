@@ -113,8 +113,23 @@ export const extractRequirementList = (responseOrPayload) => {
   return [];
 };
 
+export const normalizeRequirementMonthKey = (monthVal) => {
+  if (monthVal === null || monthVal === undefined || monthVal === "") return "";
+  const str = String(monthVal).trim().toLowerCase();
+  const byKey = REQUIREMENT_MONTHS.find(
+    (m) => m.key === str || m.label.toLowerCase() === str || str.startsWith(m.key)
+  );
+  if (byKey) return byKey.key;
+  const num = Number(str);
+  if (Number.isInteger(num) && num >= 1 && num <= 12) {
+    return REQUIREMENT_MONTHS[num - 1].key;
+  }
+  return "";
+};
+
 /**
  * Normalizes a single backend Requirement record into the table matrix shape.
+ * Supports both 12-month matrix records and single-month per-row records.
  */
 export const normalizeRequirementRecord = (raw) => {
   if (!raw || typeof raw !== "object") return null;
@@ -155,13 +170,29 @@ export const normalizeRequirementRecord = (raw) => {
     months[key] = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
   });
 
+  const singleMonthKey = normalizeRequirementMonthKey(
+    raw.month ?? raw.month_key ?? raw.monthKey ?? raw.month_name ?? raw.monthNumber ?? raw.month_number
+  );
+  const singleCountRaw =
+    raw.requirement_count ?? raw.requirementCount ?? raw.count ?? raw.headcount;
+  const isSingleMonthRow = Boolean(
+    singleMonthKey && singleCountRaw !== undefined && singleCountRaw !== null
+  );
+  if (isSingleMonthRow) {
+    const parsedSingle = Number(singleCountRaw);
+    months[singleMonthKey] =
+      Number.isFinite(parsedSingle) && parsedSingle >= 0 ? parsedSingle : 0;
+  }
+
   const isInactive =
     raw.is_active === false ||
     raw.active === false ||
     String(raw.status || "").trim().toLowerCase() === "inactive";
 
+  const recordId = raw.id ?? raw.requirement_id ?? raw.requirementId;
+
   return {
-    id: raw.id ?? raw.requirement_id ?? raw.requirementId,
+    id: recordId,
     plant:
       toSafeString(raw.plantLocation ?? raw.plant_location) ||
       toSafeString(raw.plantName ?? raw.plant_name) ||
@@ -198,10 +229,70 @@ export const normalizeRequirementRecord = (raw) => {
       Number(raw.year ?? raw.calendar_year ?? raw.calendarYear) || CURRENT_YEAR,
     status: isInactive ? "Inactive" : "Active",
     ...months,
+    isSingleMonthRow,
+    singleMonthKey: isSingleMonthRow ? singleMonthKey : null,
+    monthRowIds:
+      isSingleMonthRow && recordId != null ? { [singleMonthKey]: recordId } : {},
     createdAt: raw.created_at ?? raw.createdAt ?? null,
     updatedAt: raw.updated_at ?? raw.updatedAt ?? null,
     raw,
   };
+};
+
+/**
+ * Unwraps, normalizes, and groups requirement rows by (year, plant, department, subDepartment, line, machine)
+ * into a unified 12-month UI matrix (defaulting unsaved months to 0 in display only).
+ */
+export const normalizeRequirementRecords = (responseOrPayload) => {
+  const rawList = extractRequirementList(responseOrPayload);
+  const normalizedList = rawList.map(normalizeRequirementRecord).filter(Boolean);
+  const groupedMap = new Map();
+
+  normalizedList.forEach((item) => {
+    const groupKey = [
+      item.year,
+      String(item.plantId ?? item.plant ?? "").trim().toLowerCase(),
+      String(item.departmentId ?? item.department ?? "").trim().toLowerCase(),
+      String(item.subDepartmentId ?? item.subDepartment ?? "").trim().toLowerCase(),
+      String(item.lineId ?? item.line ?? "").trim().toLowerCase(),
+      String(item.machineId ?? item.machine ?? "").trim().toLowerCase(),
+    ].join("|");
+
+    const existing = groupedMap.get(groupKey);
+    if (!existing) {
+      groupedMap.set(groupKey, {
+        ...item,
+        isPerMonthGrouped: Boolean(item.isSingleMonthRow),
+        monthRowIds: { ...(item.monthRowIds || {}) },
+      });
+      return;
+    }
+
+    const mergedMonths = {};
+    REQUIREMENT_MONTHS.forEach(({ key }) => {
+      const incomingVal = Number(item[key]) || 0;
+      const existingVal = Number(existing[key]) || 0;
+      if (item.singleMonthKey === key) {
+        mergedMonths[key] = incomingVal;
+      } else if (incomingVal > 0 && existingVal === 0) {
+        mergedMonths[key] = incomingVal;
+      } else {
+        mergedMonths[key] = existingVal;
+      }
+    });
+
+    groupedMap.set(groupKey, {
+      ...existing,
+      ...mergedMonths,
+      isPerMonthGrouped: Boolean(existing.isPerMonthGrouped || item.isSingleMonthRow),
+      monthRowIds: {
+        ...(existing.monthRowIds || {}),
+        ...(item.monthRowIds || {}),
+      },
+    });
+  });
+
+  return Array.from(groupedMap.values());
 };
 
 /**
@@ -454,29 +545,98 @@ export const buildRequirementQueryParams = ({
   return params;
 };
 
+const normHierarchyStr = (v) => String(v ?? "").trim().toLowerCase();
+
+const matchesLevelValue = (rowVal, rowId, critVal, critId) => {
+  if (
+    critId !== null &&
+    critId !== undefined &&
+    String(critId).trim() !== "" &&
+    rowId !== null &&
+    rowId !== undefined &&
+    String(rowId).trim() !== ""
+  ) {
+    return String(rowId).trim() === String(critId).trim();
+  }
+  const cStr = normHierarchyStr(critVal);
+  const rStr = normHierarchyStr(rowVal);
+  return Boolean(cStr && rStr && cStr === rStr);
+};
+
 /**
- * Builds POST / PUT payload from the Add / Edit Requirement modal form.
+ * Finds an existing requirement row matching Year + Department + Sub-Department + Line + Machine.
  */
-export const buildRequirementPayload = (form = {}, existingRow = null) => {
-  const baseMonths = existingRow
-    ? REQUIREMENT_MONTHS.reduce((acc, m) => {
-        acc[m.key] = Math.max(0, Number(existingRow[m.key]) || 0);
-        return acc;
-      }, {})
-    : createEmptyMonthsMap(0);
+export const findMatchingRequirementRow = (rows = [], criteria = {}) => {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const targetYear = Number(criteria.year);
+  if (!Number.isFinite(targetYear) || targetYear <= 0) return null;
 
-  const monthKey = REQUIREMENT_MONTHS.some(
-    (m) => m.key === String(form.month || "").trim().toLowerCase()
-  )
-    ? String(form.month).trim().toLowerCase()
-    : "jan";
+  if (!normHierarchyStr(criteria.department) && criteria.departmentId == null) {
+    return null;
+  }
+  if (
+    !normHierarchyStr(criteria.subDepartment) &&
+    criteria.subDepartmentId == null
+  ) {
+    return null;
+  }
+  if (!normHierarchyStr(criteria.line) && criteria.lineId == null) {
+    return null;
+  }
+  if (!normHierarchyStr(criteria.machine) && criteria.machineId == null) {
+    return null;
+  }
 
+  return (
+    rows.find((row) => {
+      if (Number(row.year) !== targetYear) return false;
+      if (
+        (criteria.plant || criteria.plantId != null) &&
+        (row.plant || row.plantId != null) &&
+        !matchesLevelValue(row.plant, row.plantId, criteria.plant, criteria.plantId)
+      ) {
+        return false;
+      }
+      return (
+        matchesLevelValue(
+          row.department,
+          row.departmentId,
+          criteria.department,
+          criteria.departmentId
+        ) &&
+        matchesLevelValue(
+          row.subDepartment,
+          row.subDepartmentId,
+          criteria.subDepartment,
+          criteria.subDepartmentId
+        ) &&
+        matchesLevelValue(row.line, row.lineId, criteria.line, criteria.lineId) &&
+        matchesLevelValue(
+          row.machine,
+          row.machineId,
+          criteria.machine,
+          criteria.machineId
+        )
+      );
+    }) || null
+  );
+};
+
+/**
+ * Builds targeted POST payload for Add Requirement:
+ * Includes ONLY the month explicitly entered by the user — never loops over all 12 months
+ * or sends 0 entries for untouched months.
+ */
+export const buildCreateRequirementPayload = (form = {}) => {
+  const monthKey = normalizeRequirementMonthKey(form.month) || "jan";
+  const hasCount =
+    form.requirementCount !== "" &&
+    form.requirementCount !== null &&
+    form.requirementCount !== undefined;
   const countVal = Math.max(0, Math.round(Number(form.requirementCount) || 0));
-  baseMonths[monthKey] = countVal;
-
   const statusValue = form.status === "Inactive" ? "Inactive" : "Active";
 
-  return {
+  const payload = {
     plant_id: toNullableInt(form.plantId),
     plant_name: String(form.plant || "").trim() || null,
     department_id: toNullableInt(form.departmentId),
@@ -490,9 +650,89 @@ export const buildRequirementPayload = (form = {}, existingRow = null) => {
     year: Number(form.year) || CURRENT_YEAR,
     status: statusValue,
     is_active: statusValue === "Active",
-    ...baseMonths,
   };
+
+  if (hasCount) {
+    payload[monthKey] = countVal;
+  }
+
+  return payload;
 };
+
+/**
+ * Builds targeted PATCH payload for Edit Requirement by diffing against the original record.
+ * Sends ONLY modified hierarchy/status/year fields and ONLY the specific month that changed.
+ */
+export const buildRequirementPatchPayload = (form = {}, originalRow = {}) => {
+  const patch = {};
+  const row = originalRow || {};
+
+  if (!matchesLevelValue(row.plant, row.plantId, form.plant, form.plantId)) {
+    patch.plant_id = toNullableInt(form.plantId);
+    patch.plant_name = String(form.plant || "").trim() || null;
+  }
+  if (
+    !matchesLevelValue(
+      row.department,
+      row.departmentId,
+      form.department,
+      form.departmentId
+    )
+  ) {
+    patch.department_id = toNullableInt(form.departmentId);
+    patch.department_name = String(form.department || "").trim() || null;
+  }
+  if (
+    !matchesLevelValue(
+      row.subDepartment,
+      row.subDepartmentId,
+      form.subDepartment,
+      form.subDepartmentId
+    )
+  ) {
+    patch.sub_department_id = toNullableInt(form.subDepartmentId);
+    patch.sub_department_name = String(form.subDepartment || "").trim() || null;
+  }
+  if (!matchesLevelValue(row.line, row.lineId, form.line, form.lineId)) {
+    patch.line_id = toNullableInt(form.lineId);
+    patch.line_name = String(form.line || "").trim() || null;
+  }
+  if (
+    !matchesLevelValue(row.machine, row.machineId, form.machine, form.machineId)
+  ) {
+    patch.machine_id = toNullableInt(form.machineId);
+    patch.machine_name = String(form.machine || "").trim() || null;
+  }
+
+  const nextYear = Number(form.year) || CURRENT_YEAR;
+  if (Number(row.year) !== nextYear) {
+    patch.year = nextYear;
+  }
+
+  const nextStatus = form.status === "Inactive" ? "Inactive" : "Active";
+  const prevStatus = row.status === "Inactive" ? "Inactive" : "Active";
+  if (nextStatus !== prevStatus) {
+    patch.status = nextStatus;
+    patch.is_active = nextStatus === "Active";
+  }
+
+  const monthKey = normalizeRequirementMonthKey(form.month) || "jan";
+  const hasCount =
+    form.requirementCount !== "" &&
+    form.requirementCount !== null &&
+    form.requirementCount !== undefined;
+  if (hasCount) {
+    const nextCount = Math.max(0, Math.round(Number(form.requirementCount) || 0));
+    const prevCount = Number(row[monthKey] ?? 0);
+    if (nextCount !== prevCount) {
+      patch[monthKey] = nextCount;
+    }
+  }
+
+  return patch;
+};
+
+export const buildRequirementPayload = buildCreateRequirementPayload;
 
 /**
  * Client-side refinement filter over backend records (e.g. instant search or date-year bounds).

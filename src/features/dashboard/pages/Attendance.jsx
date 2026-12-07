@@ -21,6 +21,7 @@ import Navbar from '../components/Navbar.jsx'
 import Sidebar from '../components/Sidebar.jsx'
 import Filters from '@/components/Filters.jsx'
 import Pagination from '@/components/Pagination.jsx'
+import AttendanceTableRow, { AttendanceTableSkeleton } from '../components/AttendanceTableRow.jsx'
 import { useSidebar } from '@/contexts/SidebarContext.jsx'
 import { useToast } from '@/hooks/useToast.js'
 import { validateExcelFile, exportRowsToExcel } from '@/utils/excelUtils'
@@ -34,6 +35,7 @@ import {
   buildAttendanceQueryParams,
   extractPayloadData,
   extractArrayFromPayload,
+  extractAttendanceTotal,
   buildDateColumnsFromLogs,
   mergeLogsIntoAttendanceRows,
   normalizePeriodRecord,
@@ -43,6 +45,8 @@ import {
   buildUnmatchedExportRows,
   emitAttendanceUpdatedEvent,
 } from '../utils/attendanceUtils'
+
+const ATTENDANCE_PAGE_SIZE = 25
 
 const INITIAL_FILTERS = {
   plant: '',
@@ -69,7 +73,6 @@ const PRE_COLUMNS = [
   'Employee Name',
   'Department Name',
   'Designation',
-  'Date Of Join',
 ]
 
 const POST_COLUMNS = [
@@ -110,11 +113,13 @@ export default function Attendance() {
 
   const [filters, setFilters] = useState(INITIAL_FILTERS)
   const [searchQuery, setSearchQuery] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
   const [selectedPeriodId, setSelectedPeriodId] = useState('')
   const [unmatchedStatusFilter, setUnmatchedStatusFilter] = useState('ALL')
 
   const [attendanceRows, setAttendanceRows] = useState([])
+  const [serverTotal, setServerTotal] = useState(0)
   const [dateColumns, setDateColumns] = useState(DEFAULT_ATTENDANCE_DATE_COLUMNS)
   const [summaryKpis, setSummaryKpis] = useState(null)
   const [periods, setPeriods] = useState([])
@@ -142,8 +147,22 @@ export default function Attendance() {
 
   const fileInputRef = useRef(null)
   const fetchSeqRef = useRef(0)
+  const unmatchedSeqRef = useRef(0)
+  const summarySeqRef = useRef(0)
   const periodsRef = useRef(periods)
   const skipEffectKeyRef = useRef(null)
+  const showErrorRef = useRef(showError)
+
+  useEffect(() => {
+    showErrorRef.current = showError
+  }, [showError])
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim())
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchQuery])
 
   useEffect(() => {
     periodsRef.current = periods
@@ -190,35 +209,12 @@ export default function Attendance() {
     setFilters(INITIAL_FILTERS)
     setSelectedPeriodId('')
     setSearchQuery('')
+    setDebouncedSearch('')
     setCurrentPage(1)
   }, [])
 
-  const loadAllAttendanceData = useCallback(
-    async ({
-      filtersOverride = undefined,
-      periodOverride = undefined,
-      periodDatesOverride = undefined,
-      unmatchedStatusOverride = undefined,
-      silentErrors = false,
-      recordEffectSkip = false,
-    } = {}) => {
-      const seq = ++fetchSeqRef.current
-      const activeFilters = filtersOverride || filters
-      const activePeriodId = periodOverride !== undefined ? periodOverride : selectedPeriodId
-      const activeUnmatchedStatus =
-        unmatchedStatusOverride !== undefined ? unmatchedStatusOverride : unmatchedStatusFilter
-
-      if (recordEffectSkip) {
-        skipEffectKeyRef.current = JSON.stringify({
-          filters: activeFilters,
-          selectedPeriodId: activePeriodId,
-          unmatchedStatusFilter: activeUnmatchedStatus,
-        })
-      }
-
-      setLoadingAttendance(true)
-      setLoadError('')
-
+  const buildScopedAttendanceParams = useCallback(
+    (activeFilters, activePeriodId, periodDatesOverride) => {
       const selectedPeriodObj = activePeriodId
         ? (periodsRef.current || []).find((p) => String(p.id) === String(activePeriodId))
         : null
@@ -253,69 +249,45 @@ export default function Attendance() {
         periodExtra.endDate = activeToDate
       }
 
-      const commonParams = buildAttendanceQueryParams(activeFilters, periodExtra)
+      return {
+        commonParams: buildAttendanceQueryParams(activeFilters, periodExtra),
+        activeFromDate,
+        activeToDate,
+      }
+    },
+    []
+  )
 
-      // Keep unmatched query independent of stale date/hierarchy filters so new uploads always surface immediately
+  const fetchPeriodsList = useCallback(async ({ forceRefresh = false } = {}) => {
+    try {
+      const periodsRes = await AttendanceApi.getPeriods({}, { forceRefresh })
+      const rawPeriods = extractArrayFromPayload(periodsRes, ['periods'])
+      setPeriods(rawPeriods.map((p, idx) => normalizePeriodRecord(p, idx)))
+    } catch (err) {
+      console.warn('Attendance periods API error:', err)
+    }
+  }, [])
+
+  const fetchUnmatchedList = useCallback(
+    async ({
+      unmatchedStatusOverride = undefined,
+      silentErrors = true,
+    } = {}) => {
+      const seq = ++unmatchedSeqRef.current
+      const activeUnmatchedStatus =
+        unmatchedStatusOverride !== undefined ? unmatchedStatusOverride : unmatchedStatusFilter
+
       const unmatchedParams = {
         ...(activeUnmatchedStatus && activeUnmatchedStatus !== 'ALL'
           ? { status: activeUnmatchedStatus }
           : {}),
       }
 
-      const [attRes, logsRes, summaryRes, periodsRes, unmatchedRes] =
-        await Promise.allSettled([
-          AttendanceApi.getAttendance(commonParams),
-          AttendanceApi.getAllLogs(commonParams),
-          AttendanceApi.getSummary(commonParams),
-          AttendanceApi.getPeriods(),
-          AttendanceApi.getUnmatched(unmatchedParams),
-          AttendanceApi.getAnalytics(commonParams),
-        ])
+      try {
+        const unmatchedRes = await AttendanceApi.getUnmatched(unmatchedParams)
+        if (seq !== unmatchedSeqRef.current) return
 
-      if (seq !== fetchSeqRef.current) return
-
-      const errors = []
-
-      const rawSummaryRows =
-        attRes.status === 'fulfilled'
-          ? extractArrayFromPayload(attRes.value, ['attendance', 'summary', 'records'])
-          : []
-      if (attRes.status === 'rejected') {
-        errors.push(getApiErrorMessage(attRes.reason, 'Failed to load attendance summary list.'))
-      }
-
-      const rawLogRows =
-        logsRes.status === 'fulfilled'
-          ? Array.isArray(logsRes.value)
-            ? logsRes.value
-            : extractArrayFromPayload(logsRes.value, ['logs', 'dailyLogs', 'daily_logs'])
-          : []
-      if (logsRes.status === 'rejected') {
-        console.warn('Attendance logs API error:', logsRes.reason)
-      }
-
-      const resolvedDateColumns = buildDateColumnsFromLogs(rawLogRows, rawSummaryRows, {
-        fromDate: activeFromDate,
-        toDate: activeToDate,
-      })
-      setDateColumns(resolvedDateColumns)
-      setAttendanceRows(
-        mergeLogsIntoAttendanceRows(rawSummaryRows, rawLogRows, resolvedDateColumns)
-      )
-
-      if (summaryRes.status === 'fulfilled') {
-        setSummaryKpis(normalizeSummaryKpis(summaryRes.value))
-      } else {
-        setSummaryKpis(null)
-      }
-
-      if (periodsRes.status === 'fulfilled') {
-        const rawPeriods = extractArrayFromPayload(periodsRes.value, ['periods'])
-        setPeriods(rawPeriods.map((p, idx) => normalizePeriodRecord(p, idx)))
-      }
-
-      if (unmatchedRes.status === 'fulfilled') {
-        const rawUnmatched = extractArrayFromPayload(unmatchedRes.value, [
+        const rawUnmatched = extractArrayFromPayload(unmatchedRes, [
           'unmatched',
           'unmapped',
           'records',
@@ -329,7 +301,7 @@ export default function Attendance() {
             return (Number(b.id) || 0) - (Number(a.id) || 0)
           })
         setUnmatchedRecords(normalizedUnmatched)
-        setUnmatchedMeta(normalizeUnmatchedMeta(unmatchedRes.value, normalizedUnmatched))
+        setUnmatchedMeta(normalizeUnmatchedMeta(unmatchedRes, normalizedUnmatched))
         setRemarkDrafts((prev) => {
           const next = {}
           normalizedUnmatched.forEach((item) => {
@@ -338,31 +310,214 @@ export default function Attendance() {
           })
           return next
         })
-      } else {
-        errors.push(
-          getApiErrorMessage(unmatchedRes.reason, 'Failed to load unmatched attendance records.')
-        )
-      }
-
-      if (errors.length > 0) {
-        const firstErr = errors[0]
-        setLoadError(firstErr)
-        if (!silentErrors) {
-          showError(firstErr)
+      } catch (err) {
+        if (seq !== unmatchedSeqRef.current) return
+        const errMsg = getApiErrorMessage(err, 'Failed to load unmatched attendance records.')
+        if (!silentErrors && typeof showErrorRef.current === 'function') {
+          showErrorRef.current(errMsg)
         }
       }
-
-      setLoadingAttendance(false)
     },
-    [filters, selectedPeriodId, unmatchedStatusFilter, showError]
+    [unmatchedStatusFilter]
   )
 
-  useEffect(() => {
-    const currentKey = JSON.stringify({
+  const fetchSummaryKpis = useCallback(
+    async ({
+      filtersOverride = undefined,
+      periodOverride = undefined,
+      periodDatesOverride = undefined,
+      forceRefresh = false,
+    } = {}) => {
+      const seq = ++summarySeqRef.current
+      const activeFilters = filtersOverride || filters
+      const activePeriodId = periodOverride !== undefined ? periodOverride : selectedPeriodId
+      const { commonParams } = buildScopedAttendanceParams(
+        activeFilters,
+        activePeriodId,
+        periodDatesOverride
+      )
+
+      try {
+        const summaryRes = await AttendanceApi.getSummary(commonParams, { forceRefresh })
+        if (seq !== summarySeqRef.current) return
+        setSummaryKpis(normalizeSummaryKpis(summaryRes))
+      } catch {
+        if (seq !== summarySeqRef.current) return
+        setSummaryKpis(null)
+      }
+    },
+    [filters, selectedPeriodId, buildScopedAttendanceParams]
+  )
+
+  const fetchAttendancePage = useCallback(
+    async ({
+      filtersOverride = undefined,
+      periodOverride = undefined,
+      periodDatesOverride = undefined,
+      pageOverride = undefined,
+      searchOverride = undefined,
+      silentErrors = false,
+      forceRefresh = false,
+    } = {}) => {
+      const seq = ++fetchSeqRef.current
+      const activeFilters = filtersOverride || filters
+      const activePeriodId = periodOverride !== undefined ? periodOverride : selectedPeriodId
+      const activePage = pageOverride !== undefined ? pageOverride : currentPage
+      const activeSearch = searchOverride !== undefined ? searchOverride : debouncedSearch
+
+      setLoadingAttendance(true)
+      setLoadError('')
+
+      const { commonParams, activeFromDate, activeToDate } =
+        buildScopedAttendanceParams(activeFilters, activePeriodId, periodDatesOverride)
+
+      const paginatedParams = {
+        ...commonParams,
+        skip: Math.max(0, (activePage - 1) * ATTENDANCE_PAGE_SIZE),
+        limit: ATTENDANCE_PAGE_SIZE,
+        ...(activeSearch ? { search: activeSearch } : {}),
+      }
+
+      try {
+        const attRes = await AttendanceApi.getAttendance(paginatedParams, { forceRefresh })
+        if (seq !== fetchSeqRef.current) return
+
+        const rawSummaryRows = extractArrayFromPayload(attRes, [
+          'attendance',
+          'summary',
+          'records',
+        ])
+        const resolvedServerTotal = extractAttendanceTotal(attRes, rawSummaryRows.length)
+
+        const hasEmbeddedDailyLogs = rawSummaryRows.some((row) => {
+          const nested = row?.dailyLogs ?? row?.daily_logs ?? row?.logs ?? row?.attendance
+          if (Array.isArray(nested)) return nested.length > 0
+          return Boolean(nested && typeof nested === 'object' && Object.keys(nested).length > 0)
+        })
+
+        let rawLogRows = []
+        if (rawSummaryRows.length > 0 && !hasEmbeddedDailyLogs) {
+          try {
+            const logsRes = await AttendanceApi.getLogs({
+              ...commonParams,
+              limit: 1000,
+            })
+            if (seq !== fetchSeqRef.current) return
+            rawLogRows = extractArrayFromPayload(logsRes, ['logs', 'dailyLogs', 'daily_logs'])
+          } catch (logsErr) {
+            if (seq !== fetchSeqRef.current) return
+            console.warn('Attendance logs API error:', logsErr)
+          }
+        }
+
+        const resolvedDateColumns = buildDateColumnsFromLogs(rawLogRows, rawSummaryRows, {
+          fromDate: activeFromDate,
+          toDate: activeToDate,
+        })
+        setDateColumns(resolvedDateColumns)
+        setAttendanceRows(
+          mergeLogsIntoAttendanceRows(rawSummaryRows, rawLogRows, resolvedDateColumns)
+        )
+        setServerTotal(resolvedServerTotal)
+      } catch (err) {
+        if (seq !== fetchSeqRef.current) return
+        const errMsg = getApiErrorMessage(err, 'Failed to load attendance summary list.')
+        setLoadError(errMsg)
+        if (!silentErrors && typeof showErrorRef.current === 'function') {
+          showErrorRef.current(errMsg)
+        }
+      } finally {
+        if (seq === fetchSeqRef.current) {
+          setLoadingAttendance(false)
+        }
+      }
+    },
+    [filters, selectedPeriodId, currentPage, debouncedSearch, buildScopedAttendanceParams]
+  )
+
+  const loadAllAttendanceData = useCallback(
+    async ({
+      filtersOverride = undefined,
+      periodOverride = undefined,
+      periodDatesOverride = undefined,
+      unmatchedStatusOverride = undefined,
+      silentErrors = false,
+      recordEffectSkip = false,
+      forceRefresh = false,
+    } = {}) => {
+      const activeFilters = filtersOverride || filters
+      const activePeriodId = periodOverride !== undefined ? periodOverride : selectedPeriodId
+
+      if (recordEffectSkip) {
+        skipEffectKeyRef.current = JSON.stringify({
+          filters: activeFilters,
+          selectedPeriodId: activePeriodId,
+        })
+      }
+
+      if (forceRefresh) {
+        AttendanceApi.clearCache()
+      }
+
+      await Promise.allSettled([
+        fetchAttendancePage({
+          filtersOverride,
+          periodOverride,
+          periodDatesOverride,
+          silentErrors,
+          forceRefresh,
+        }),
+        fetchSummaryKpis({
+          filtersOverride,
+          periodOverride,
+          periodDatesOverride,
+          forceRefresh,
+        }),
+        fetchPeriodsList({ forceRefresh }),
+        fetchUnmatchedList({ unmatchedStatusOverride, silentErrors }),
+      ])
+    },
+    [
       filters,
       selectedPeriodId,
-      unmatchedStatusFilter,
-    })
+      fetchAttendancePage,
+      fetchSummaryKpis,
+      fetchPeriodsList,
+      fetchUnmatchedList,
+    ]
+  )
+
+  // Fetch Periods once on mount
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchPeriodsList()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [fetchPeriodsList])
+
+  // Fetch Unmatched list independently of table pagination/search/filters
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchUnmatchedList({ silentErrors: true })
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [fetchUnmatchedList])
+
+  // Fetch Summary KPIs only when filters or selected period change
+  useEffect(() => {
+    const currentKey = JSON.stringify({ filters, selectedPeriodId })
+    if (skipEffectKeyRef.current === currentKey) {
+      return undefined
+    }
+    const timer = setTimeout(() => {
+      fetchSummaryKpis()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [filters, selectedPeriodId, fetchSummaryKpis])
+
+  // Fetch Paginated Attendance Table rows when filters, period, page, or debounced search change
+  useEffect(() => {
+    const currentKey = JSON.stringify({ filters, selectedPeriodId })
     if (skipEffectKeyRef.current === currentKey) {
       skipEffectKeyRef.current = null
       return undefined
@@ -370,10 +525,10 @@ export default function Attendance() {
     skipEffectKeyRef.current = null
 
     const timer = setTimeout(() => {
-      loadAllAttendanceData()
+      fetchAttendancePage()
     }, 0)
     return () => clearTimeout(timer)
-  }, [filters, selectedPeriodId, unmatchedStatusFilter, loadAllAttendanceData])
+  }, [filters, selectedPeriodId, fetchAttendancePage])
 
   // Re-sync unmatched records when Users table updates in this session
   useEffect(() => {
@@ -691,7 +846,7 @@ export default function Attendance() {
     }
   }
 
-  // Client-side quick text search over backend-filtered matched rows
+  // Client-side quick text search over matched rows (acts as instant refinement when backend returns full list)
   const filteredRows = useMemo(() => {
     const q = searchQuery.toLowerCase().trim()
     if (!q) return attendanceRows
@@ -707,15 +862,45 @@ export default function Attendance() {
     })
   }, [searchQuery, attendanceRows])
 
+  const isServerPaginated =
+    serverTotal > attendanceRows.length &&
+    attendanceRows.length <= ATTENDANCE_PAGE_SIZE
+
   const {
     totalPages,
     safeCurrentPage,
     startIndex,
     endIndex,
     paginatedRows,
-  } = useMemo(
-    () => paginateRows(filteredRows, currentPage, DEFAULT_PAGE_SIZE),
-    [filteredRows, currentPage]
+  } = useMemo(() => {
+    if (isServerPaginated) {
+      const pages = Math.max(1, Math.ceil(serverTotal / ATTENDANCE_PAGE_SIZE))
+      const safePage = Math.min(Math.max(1, currentPage), pages)
+      const start = (safePage - 1) * ATTENDANCE_PAGE_SIZE
+      const end = Math.min(start + filteredRows.length, serverTotal)
+      return {
+        totalPages: pages,
+        safeCurrentPage: safePage,
+        startIndex: start,
+        endIndex: end,
+        paginatedRows: filteredRows,
+      }
+    }
+    return paginateRows(filteredRows, currentPage, ATTENDANCE_PAGE_SIZE)
+  }, [isServerPaginated, serverTotal, filteredRows, currentPage])
+
+  const fallbackTotals = useMemo(
+    () =>
+      attendanceRows.reduce(
+        (acc, r) => {
+          acc.dw += Number(r.dw) || 0
+          acc.abs += Number(r.abs) || 0
+          acc.paidDays += Number(r.paidDays) || 0
+          return acc
+        },
+        { dw: 0, abs: 0, paidDays: 0 }
+      ),
+    [attendanceRows]
   )
 
   const pendingUnmatchedCount = useMemo(
@@ -736,38 +921,6 @@ export default function Attendance() {
     () => paginateRows(unmatchedRecords, unmatchedPage, DEFAULT_PAGE_SIZE),
     [unmatchedRecords, unmatchedPage]
   )
-
-  const getStatusBadge = (val) => {
-    switch (String(val || '').trim().toUpperCase()) {
-      case 'P':
-      case 'PRESENT':
-        return 'bg-emerald-50 text-emerald-700 border-emerald-200/90 hover:bg-emerald-100'
-      case 'A':
-      case 'ABSENT':
-        return 'bg-rose-50 text-rose-700 border-rose-300 font-bold hover:bg-rose-100'
-      case 'HLD':
-      case 'POH':
-      case 'HOLIDAY':
-      case 'HD':
-      case 'HALF_DAY':
-      case 'MIS':
-      case 'MIS_PUNCH':
-        return 'bg-amber-50 text-amber-700 border-amber-200/90 hover:bg-amber-100'
-      case 'WO':
-      case 'POW':
-      case 'WEEKLY_OFF':
-        return 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-      case 'CL':
-      case 'EL':
-      case 'SL':
-      case 'ML':
-      case 'PL':
-      case 'LEAVE':
-        return 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
-      default:
-        return 'bg-slate-50 text-slate-600 border-slate-200'
-    }
-  }
 
   return (
     <div className="min-h-screen bg-[#f0f4f9] flex flex-col font-sans text-slate-800">
@@ -796,7 +949,7 @@ export default function Attendance() {
             </div>
             <button
               type="button"
-              onClick={() => loadAllAttendanceData()}
+              onClick={() => loadAllAttendanceData({ forceRefresh: true })}
               disabled={loadingAttendance}
               className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/20 text-white px-3 py-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-60"
             >
@@ -824,7 +977,7 @@ export default function Attendance() {
               <div className="text-lg font-bold text-slate-900 mt-0.5">
                 {loadingAttendance && !summaryKpis
                   ? '...'
-                  : summaryKpis?.matchedEmployees ?? attendanceRows.length}
+                  : summaryKpis?.matchedEmployees ?? (isServerPaginated ? serverTotal : attendanceRows.length)}
               </div>
             </div>
 
@@ -836,8 +989,7 @@ export default function Attendance() {
               <div className="text-lg font-bold text-emerald-700 mt-0.5">
                 {loadingAttendance && !summaryKpis
                   ? '...'
-                  : summaryKpis?.totalPresent ??
-                  attendanceRows.reduce((sum, r) => sum + (Number(r.dw) || 0), 0)}
+                  : summaryKpis?.totalPresent ?? fallbackTotals.dw}
               </div>
             </div>
 
@@ -849,8 +1001,7 @@ export default function Attendance() {
               <div className="text-lg font-bold text-rose-700 mt-0.5">
                 {loadingAttendance && !summaryKpis
                   ? '...'
-                  : summaryKpis?.totalAbsent ??
-                  attendanceRows.reduce((sum, r) => sum + (Number(r.abs) || 0), 0)}
+                  : summaryKpis?.totalAbsent ?? fallbackTotals.abs}
               </div>
             </div>
 
@@ -862,8 +1013,7 @@ export default function Attendance() {
               <div className="text-lg font-bold text-[#0b295c] mt-0.5">
                 {loadingAttendance && !summaryKpis
                   ? '...'
-                  : summaryKpis?.totalPaidDays ??
-                  attendanceRows.reduce((sum, r) => sum + (Number(r.paidDays) || 0), 0)}
+                  : summaryKpis?.totalPaidDays ?? fallbackTotals.paidDays}
               </div>
             </div>
 
@@ -1326,15 +1476,9 @@ export default function Attendance() {
                     </th>
                     <th
                       rowSpan={2}
-                      className="sticky top-0 z-30 bg-[#0b295c] py-2 px-2.5 font-semibold border-b border-r border-[#153e7e] min-w-[105px] whitespace-nowrap"
+                      className="sticky top-0 z-30 bg-[#0b295c] py-2 px-2.5 font-semibold border-b border-r-2 border-[#1d4ed8] min-w-[105px] whitespace-nowrap"
                     >
                       Designation
-                    </th>
-                    <th
-                      rowSpan={2}
-                      className="sticky top-0 z-30 bg-[#0b295c] py-2 px-2.5 font-semibold border-b border-r-2 border-[#1d4ed8] min-w-[96px] whitespace-nowrap"
-                    >
-                      Date Of Join
                     </th>
 
                     {dateColumns.map((date) => (
@@ -1378,23 +1522,13 @@ export default function Attendance() {
                 </thead>
 
                 <tbody className="text-slate-700 bg-[#ffffff]">
-                  {loadingAttendance && attendanceRows.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={
-                          PRE_COLUMNS.length +
-                          dateColumns.length * 2 +
-                          POST_COLUMNS.length
-                        }
-                        className="py-12 text-center text-slate-500 font-medium bg-[#ffffff]"
-                      >
-                        <div className="inline-flex items-center gap-2">
-                          <Loader2 className="w-4 h-4 animate-spin text-[#0284c7]" />
-                          <span>Loading attendance records from server...</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : filteredRows.length === 0 ? (
+                  {loadingAttendance && paginatedRows.length === 0 ? (
+                    <AttendanceTableSkeleton
+                      rows={8}
+                      dateColumnsCount={dateColumns.length}
+                      postColumnsCount={POST_COLUMNS.length}
+                    />
+                  ) : paginatedRows.length === 0 ? (
                     <tr>
                       <td
                         colSpan={
@@ -1409,115 +1543,11 @@ export default function Attendance() {
                     </tr>
                   ) : (
                     paginatedRows.map((row, idx) => (
-                      <tr
+                      <AttendanceTableRow
                         key={row.id}
-                        className="bg-[#ffffff] hover:bg-[#f0f9ff] transition-colors group"
-                      >
-                        <td
-                          style={{ width: 52, minWidth: 52, maxWidth: 52 }}
-                          className="sticky left-0 z-20 box-border overflow-hidden bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center font-medium text-slate-500 border-b border-r border-slate-200 whitespace-nowrap"
-                        >
-                          {startIndex + idx + 1}
-                        </td>
-                        <td
-                          style={{ width: 84, minWidth: 84, maxWidth: 84 }}
-                          className="sticky left-[52px] z-20 box-border overflow-hidden bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2.5 font-semibold text-slate-800 border-b border-r border-slate-200 whitespace-nowrap"
-                        >
-                          <div className="w-full truncate" title={row.paycode || '-'}>
-                            {row.paycode || '-'}
-                          </div>
-                        </td>
-                        <td
-                          style={{ width: 96, minWidth: 96, maxWidth: 96 }}
-                          className="sticky left-[136px] z-20 box-border overflow-hidden bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2.5 text-slate-600 font-mono text-[11px] border-b border-r border-slate-200 whitespace-nowrap"
-                        >
-                          <div className="w-full truncate" title={row.cardNo}>
-                            {row.cardNo}
-                          </div>
-                        </td>
-                        <td
-                          style={{ width: 156, minWidth: 156, maxWidth: 156 }}
-                          className="sticky left-[232px] z-20 box-border overflow-hidden bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-3 font-bold text-slate-900 border-b border-r-2 border-slate-200 whitespace-nowrap shadow-[4px_0_8px_-2px_rgba(15,23,42,0.12)]"
-                        >
-                          <div className="w-full truncate" title={row.employeeName}>
-                            {row.employeeName}
-                          </div>
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2.5 text-slate-700 font-medium border-b border-r border-slate-100 whitespace-nowrap">
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10.5px]">
-                            {row.departmentName}
-                          </span>
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2.5 text-slate-600 text-[11px] font-medium border-b border-r border-slate-100 whitespace-nowrap">
-                          {row.designation}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2.5 text-slate-500 text-[11px] border-b border-r-2 border-slate-200 font-mono whitespace-nowrap">
-                          {row.dateOfJoin}
-                        </td>
-
-                        {row.attendance.map((att, dIdx) => (
-                          <React.Fragment key={`att-${row.id}-${dIdx}`}>
-                            <td className="relative z-0 py-1 px-1 text-center border-b border-r border-slate-100 bg-[#f8fafc] group-hover:bg-[#f0f9ff]">
-                              <span
-                                className={`inline-flex items-center justify-center min-w-[24px] h-[20px] px-1 text-[10px] rounded border transition-colors ${getStatusBadge(
-                                  att.a
-                                )}`}
-                              >
-                                {att.a}
-                              </span>
-                            </td>
-                            <td className="relative z-0 py-1 px-1 text-center border-b border-r border-slate-200 bg-[#f1f5f9] group-hover:bg-[#e0f2fe]">
-                              <span
-                                className={`inline-flex items-center justify-center min-w-[24px] h-[20px] px-1 text-[10px] rounded border transition-colors ${getStatusBadge(
-                                  att.b
-                                )}`}
-                              >
-                                {att.b}
-                              </span>
-                            </td>
-                          </React.Fragment>
-                        ))}
-
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center font-semibold text-slate-800 border-b border-r border-slate-100 whitespace-nowrap">
-                          {row.dw}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center text-slate-600 border-b border-r border-slate-100 whitespace-nowrap">
-                          {row.hld}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center text-slate-500 border-b border-r border-slate-100 whitespace-nowrap">
-                          {Number(row.cl ?? 0).toFixed(1)}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center text-slate-500 border-b border-r border-slate-100 whitespace-nowrap">
-                          {Number(row.el ?? 0).toFixed(1)}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center text-slate-500 border-b border-r border-slate-100 whitespace-nowrap">
-                          {Number(row.ml ?? 0).toFixed(1)}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center text-slate-500 border-b border-r border-slate-100 whitespace-nowrap">
-                          {Number(row.pl ?? 0).toFixed(1)}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center text-slate-500 border-b border-r border-slate-100 whitespace-nowrap">
-                          {Number(row.sl ?? 0).toFixed(1)}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center text-slate-600 border-b border-r border-slate-100 whitespace-nowrap">
-                          {row.rest}
-                        </td>
-                        <td className="relative z-0 py-2 px-2 text-center font-bold text-slate-800 border-b border-r border-slate-100 bg-[#f8fafc] group-hover:bg-[#f0f9ff] whitespace-nowrap">
-                          {row.total}
-                        </td>
-                        <td className="relative z-0 bg-[#ffffff] group-hover:bg-[#f0f9ff] py-2 px-2 text-center border-b border-r border-slate-100 whitespace-nowrap">
-                          {row.abs > 0 ? (
-                            <span className="inline-block px-1.5 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-300">
-                              {row.abs}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 font-medium">0</span>
-                          )}
-                        </td>
-                        <td className="relative z-0 py-2 px-2 text-center font-bold text-[#0284c7] bg-[#f0f9ff] border-b border-r border-slate-100 whitespace-nowrap">
-                          {row.paidDays}
-                        </td>
-                      </tr>
+                        row={row}
+                        rowNumber={startIndex + idx + 1}
+                      />
                     ))
                   )}
                 </tbody>
@@ -1527,8 +1557,8 @@ export default function Attendance() {
             <Pagination
               currentPage={safeCurrentPage}
               totalPages={totalPages}
-              totalItems={attendanceRows.length}
-              filteredItems={filteredRows.length}
+              totalItems={isServerPaginated ? serverTotal : attendanceRows.length}
+              filteredItems={isServerPaginated ? serverTotal : filteredRows.length}
               startIndex={startIndex}
               endIndex={endIndex}
               itemLabel="records"

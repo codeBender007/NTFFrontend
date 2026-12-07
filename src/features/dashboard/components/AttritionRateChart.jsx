@@ -1,37 +1,33 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo, useCallback } from 'react'
 import { Users } from 'lucide-react'
 import ScrollableChartFrame from './ScrollableChartFrame.jsx'
+import ChartStateBody from './ChartStateBody.jsx'
+import { computeNiceAxisScale } from '../utils/dashboardChartUtils.js'
 
-const DEFAULT_ATTRITION_DATA = [
-  { month: 'Jan', value: 75 },
-  { month: 'Feb', value: 97 },
-  { month: 'Mar', value: 76 },
-  { month: 'Apr', value: 108 },
-  { month: 'May', value: 91 },
-  { month: 'Jun', value: 72 },
-  { month: 'Jul', value: 112 },
-  { month: 'Aug', value: 84 },
-]
-
-export default function AttritionRateChart({ data, height = 230 }) {
+function AttritionRateChart({
+  data,
+  loading = false,
+  error = '',
+  onRetry,
+  height = 230,
+}) {
   const [hovered, setHovered] = useState(null)
 
-  const chartData =
-    data === undefined || data === null
-      ? DEFAULT_ATTRITION_DATA
-      : Array.isArray(data)
-        ? data
-        : []
+  const chartData = useMemo(() => (Array.isArray(data) ? data : []), [data])
+  const clearHover = useCallback(() => setHovered(null), [])
 
   const padding = { top: 32, right: 16, bottom: 34, left: 8 }
   const chartHeight = height - padding.top - padding.bottom
 
-  const peakVal = Math.max(0, ...chartData.map((d) => Number(d?.value) || 0))
-  const maxY = peakVal > 140 ? Math.ceil(peakVal / 20) * 20 : 140
-  const yTicks =
-    maxY === 140
-      ? [140, 120, 100, 80, 60, 40, 20, 0]
-      : [maxY, Math.round(maxY * 0.75), Math.round(maxY * 0.5), Math.round(maxY * 0.25), 0]
+  const { maxY, yTicks } = useMemo(() => {
+    let peakVal = 0
+    for (let i = 0; i < chartData.length; i += 1) {
+      const v = Number(chartData[i]?.value) || 0
+      if (v > peakVal) peakVal = v
+    }
+    return computeNiceAxisScale(peakVal, 10, 5)
+  }, [chartData])
+  const enableBarTransition = chartData.length <= 20
 
   const getY = (val) => padding.top + chartHeight - (val / maxY) * chartHeight
   const getBarHeight = (val) => (val / maxY) * chartHeight
@@ -59,11 +55,13 @@ export default function AttritionRateChart({ data, height = 230 }) {
       </div>
 
       {/* Main Content */}
-      {chartData.length === 0 ? (
-        <div className="flex h-[180px] items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 my-2">
-          No attrition data available for selected filters.
-        </div>
-      ) : (
+      <ChartStateBody
+        loading={loading}
+        error={error}
+        isEmpty={chartData.length === 0}
+        emptyMessage="No attrition data available for selected filters."
+        onRetry={onRetry}
+      >
         <ScrollableChartFrame
           height={height}
           yAxisWidth={38}
@@ -72,7 +70,7 @@ export default function AttritionRateChart({ data, height = 230 }) {
           pointCount={chartData.length}
           minPointWidth={minPointWidth}
           fallbackWidth={460}
-          onClearHover={() => setHovered(null)}
+          onClearHover={clearHover}
           tooltip={
             hovered !== null && chartData[hovered.idx]
               ? {
@@ -171,7 +169,7 @@ export default function AttritionRateChart({ data, height = 230 }) {
                         fill={isHovered ? '#0369a1' : 'url(#attritionBarGrad)'}
                         rx="4.5"
                         opacity={hovered === null || isHovered ? 1 : 0.82}
-                        className="transition-all"
+                        className={enableBarTransition ? 'transition-all' : undefined}
                       />
 
                       <text
@@ -213,8 +211,12 @@ export default function AttritionRateChart({ data, height = 230 }) {
                       fillOpacity="0"
                       style={{ pointerEvents: 'all' }}
                       className="cursor-pointer"
-                      onMouseEnter={() => setHovered({ idx: i, centerX })}
-                      onMouseMove={() => setHovered({ idx: i, centerX })}
+                      onMouseEnter={() =>
+                        setHovered((prev) => (prev?.idx === i ? prev : { idx: i, centerX }))
+                      }
+                      onMouseMove={() =>
+                        setHovered((prev) => (prev?.idx === i ? prev : { idx: i, centerX }))
+                      }
                     />
                   )
                 })}
@@ -222,7 +224,7 @@ export default function AttritionRateChart({ data, height = 230 }) {
             )
           }}
         </ScrollableChartFrame>
-      )}
+      </ChartStateBody>
 
       {/* Legend */}
       <div className="flex items-center justify-center space-x-2 pt-2.5 border-t border-slate-100/90">
@@ -234,3 +236,5 @@ export default function AttritionRateChart({ data, height = 230 }) {
     </div>
   )
 }
+
+export default React.memo(AttritionRateChart)

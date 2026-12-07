@@ -1,71 +1,46 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo, useCallback } from 'react'
 import { UserCheck } from 'lucide-react'
 import ScrollableChartFrame from './ScrollableChartFrame.jsx'
+import ChartStateBody from './ChartStateBody.jsx'
+import { computeNiceAxisScale } from '../utils/dashboardChartUtils.js'
 
-const DEFAULT_DAILY_MANPOWER_DATA = [
-  { date: '01 May', actual: 45, present: 25, requirement: 70 },
-  { date: '02 May', actual: 60, present: 35, requirement: 95 },
-  { date: '03 May', actual: 32, present: 18, requirement: 50 },
-  { date: '04 May', actual: 58, present: 40, requirement: 98 },
-  { date: '05 May', actual: 48, present: 28, requirement: 76 },
-  { date: '06 May', actual: 25, present: 15, requirement: 40 },
-  { date: '07 May', actual: 62, present: 30, requirement: 92 },
-  { date: '08 May', actual: 40, present: 22, requirement: 62 },
-  { date: '09 May', actual: 55, present: 32, requirement: 87 },
-  { date: '10 May', actual: 28, present: 20, requirement: 48 },
+const SERIES = [
+  { key: 'actual', label: 'Actual', color: '#38bdf8' },
+  { key: 'present', label: 'Present', color: '#1d4ed8' },
+  { key: 'requirement', label: 'Requirement', color: '#0b295c' },
 ]
 
-export default function DailyManpowerChart({
+function DailyManpowerChart({
   title = 'Daily Manpower',
   data,
+  loading = false,
+  error = '',
+  onRetry,
   height = 230,
 }) {
   const [hoveredIndex, setHoveredIndex] = useState(null)
 
-  const chartData =
-    data === undefined || data === null
-      ? DEFAULT_DAILY_MANPOWER_DATA
-      : Array.isArray(data)
-        ? data
-        : []
-
-  const series = [
-    { key: 'actual', label: 'Actual', color: '#38bdf8' },
-    { key: 'present', label: 'Present', color: '#1d4ed8' },
-    { key: 'requirement', label: 'Requirement', color: '#0b295c' },
-  ]
+  const chartData = useMemo(() => (Array.isArray(data) ? data : []), [data])
+  const series = SERIES
+  const clearHover = useCallback(() => setHoveredIndex(null), [])
 
   const padding = { top: 32, right: 16, bottom: 34, left: 8 }
   const chartHeight = height - padding.top - padding.bottom
 
-  const peakVal = Math.max(
-    0,
-    ...chartData.flatMap((d) => [d?.actual || 0, d?.present || 0, d?.requirement || 0])
-  )
-  const maxY =
-    peakVal === 0
-      ? 10
-      : peakVal <= 10
-        ? 10
-        : peakVal <= 20
-          ? 20
-          : peakVal <= 40
-            ? 40
-            : peakVal <= 80
-              ? 80
-              : Math.max(120, Math.ceil(peakVal / 20) * 20)
-
-  const yTicks =
-    maxY === 120
-      ? [120, 100, 80, 60, 40, 20, 0]
-      : [
-          maxY,
-          Math.round((maxY * 4) / 5),
-          Math.round((maxY * 3) / 5),
-          Math.round((maxY * 2) / 5),
-          Math.round(maxY / 5),
-          0,
-        ]
+  const { maxY, yTicks } = useMemo(() => {
+    let peakVal = 0
+    for (let i = 0; i < chartData.length; i += 1) {
+      const d = chartData[i]
+      const a = d?.actual || 0
+      const p = d?.present || 0
+      const r = d?.requirement || 0
+      if (a > peakVal) peakVal = a
+      if (p > peakVal) peakVal = p
+      if (r > peakVal) peakVal = r
+    }
+    return computeNiceAxisScale(peakVal, 10, 5)
+  }, [chartData])
+  const enableBarTransition = chartData.length <= 20
 
   const getY = (val) => padding.top + chartHeight - (val / maxY) * chartHeight
   const getBarHeight = (val) => (val / maxY) * chartHeight
@@ -100,11 +75,13 @@ export default function DailyManpowerChart({
       </div>
 
       {/* Main Content */}
-      {chartData.length === 0 ? (
-        <div className="flex h-[180px] items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 my-2">
-          No matched attendance data available for selected filters.
-        </div>
-      ) : (
+      <ChartStateBody
+        loading={loading}
+        error={error}
+        isEmpty={chartData.length === 0}
+        emptyMessage="No matched daily manpower data available for selected filters."
+        onRetry={onRetry}
+      >
         <ScrollableChartFrame
           height={height}
           yAxisWidth={38}
@@ -113,9 +90,9 @@ export default function DailyManpowerChart({
           pointCount={chartData.length}
           minPointWidth={minPointWidth}
           fallbackWidth={460}
-          onClearHover={() => setHoveredIndex(null)}
+          onClearHover={clearHover}
           tooltip={
-            hoveredIndex !== null && chartData[hoveredIndex]
+            hoveredIndex !== null && chartData[hoveredIndex.idx]
               ? {
                   x: hoveredIndex.centerX,
                   content: (
@@ -229,7 +206,7 @@ export default function DailyManpowerChart({
                               fill={s.color}
                               rx="2.5"
                               opacity={hoveredIndex === null || isHovered ? 1 : 0.82}
-                              className="transition-opacity"
+                              className={enableBarTransition ? 'transition-opacity' : undefined}
                             />
                           </g>
                         )
@@ -263,8 +240,16 @@ export default function DailyManpowerChart({
                       fillOpacity="0"
                       style={{ pointerEvents: 'all' }}
                       className="cursor-pointer"
-                      onMouseEnter={() => setHoveredIndex({ idx: groupIdx, centerX: groupCenterX })}
-                      onMouseMove={() => setHoveredIndex({ idx: groupIdx, centerX: groupCenterX })}
+                      onMouseEnter={() =>
+                        setHoveredIndex((prev) =>
+                          prev?.idx === groupIdx ? prev : { idx: groupIdx, centerX: groupCenterX }
+                        )
+                      }
+                      onMouseMove={() =>
+                        setHoveredIndex((prev) =>
+                          prev?.idx === groupIdx ? prev : { idx: groupIdx, centerX: groupCenterX }
+                        )
+                      }
                     />
                   )
                 })}
@@ -272,7 +257,7 @@ export default function DailyManpowerChart({
             )
           }}
         </ScrollableChartFrame>
-      )}
+      </ChartStateBody>
 
       {/* X-Axis Categories Legend */}
       <div className="flex items-center justify-center space-x-6 pt-2.5 border-t border-slate-100/90">
@@ -292,3 +277,5 @@ export default function DailyManpowerChart({
     </div>
   )
 }
+
+export default React.memo(DailyManpowerChart)

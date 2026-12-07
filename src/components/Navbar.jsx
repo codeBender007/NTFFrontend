@@ -6,7 +6,7 @@ import { useSidebar } from '@/contexts/SidebarContext.jsx'
 import { getUser, clearSession } from '@/features/auth/utils/authStorage.js'
 import { lmsMenus } from '@/features/lms/data/LMSMenu.jsx'
 
-export default function Navbar({ onToggleSidebar, isSidebarOpen, title, children }) {
+function Navbar({ onToggleSidebar, isSidebarOpen, title, children }) {
   const isInsideLayout = useContext(InLMSLayoutContext)
   const { isCollapsed } = useSidebar()
   const navigate = useNavigate()
@@ -202,3 +202,5 @@ export default function Navbar({ onToggleSidebar, isSidebarOpen, title, children
     </header>
   )
 }
+
+export default React.memo(Navbar)

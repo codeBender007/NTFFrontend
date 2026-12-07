@@ -42,17 +42,22 @@ const raceWithSignal = (promise, signal) => {
     });
 };
 
+const PLANT_REQUEST_TIMEOUT_MS = 30000;
+
 const fetchAllPlantsFromApi = async () => {
     let firstResponse;
     try {
         firstResponse = await api.get("/lms/plants/", {
+            timeout: PLANT_REQUEST_TIMEOUT_MS,
             params: { limit: DEFAULT_PLANTS_FETCH_LIMIT },
         });
     } catch (err) {
         const status = err?.response?.status;
         // Fallback cleanly if backend rejects query params on /lms/plants/
         if (status === 400 || status === 422) {
-            return api.get("/lms/plants/");
+            return api.get("/lms/plants/", {
+                timeout: PLANT_REQUEST_TIMEOUT_MS,
+            });
         }
         throw err;
     }
@@ -75,6 +80,7 @@ const fetchAllPlantsFromApi = async () => {
         while (collected.length < total && safety < 20) {
             safety += 1;
             const nextRes = await api.get("/lms/plants/", {
+                timeout: PLANT_REQUEST_TIMEOUT_MS,
                 params: { skip, limit: pageSize },
             });
             const nextItems = extractHierarchyArray(nextRes?.data);

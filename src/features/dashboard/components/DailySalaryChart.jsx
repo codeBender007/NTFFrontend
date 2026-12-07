@@ -1,41 +1,47 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo, useCallback } from 'react'
 import { Banknote } from 'lucide-react'
 import ScrollableChartFrame from './ScrollableChartFrame.jsx'
+import ChartStateBody from './ChartStateBody.jsx'
+import {
+  computeNiceAxisScale,
+  formatCompactRupeeLabel,
+} from '../utils/dashboardChartUtils.js'
 
-const DEFAULT_SALARY_DATA = [
-  { date: '01 May', value: 121.5, label: '₹121.5k' },
-  { date: '02 May', value: 134.2, label: '₹134.2k' },
-  { date: '03 May', value: 118.6, label: '₹118.6k' },
-  { date: '04 May', value: 142.8, label: '₹142.8k' },
-  { date: '05 May', value: 129.4, label: '₹129.4k' },
-  { date: '06 May', value: 96.3, label: '₹96.3k' },
-  { date: '07 May', value: 155.1, label: '₹155.1k' },
-  { date: '08 May', value: 127.7, label: '₹127.7k' },
-  { date: '09 May', value: 138.5, label: '₹138.5k' },
-  { date: '10 May', value: 122.9, label: '₹122.9k' },
-]
-
-export default function DailySalaryChart({ data, height = 230 }) {
+function DailySalaryChart({
+  data,
+  loading = false,
+  error = '',
+  onRetry,
+  height = 230,
+}) {
   const [hovered, setHovered] = useState(null)
 
-  const chartData =
-    data === undefined || data === null
-      ? DEFAULT_SALARY_DATA
-      : Array.isArray(data)
-        ? data
-        : []
+  const chartData = useMemo(() => (Array.isArray(data) ? data : []), [data])
+  const clearHover = useCallback(() => setHovered(null), [])
 
   const padding = { top: 32, right: 16, bottom: 34, left: 8 }
   const chartHeight = height - padding.top - padding.bottom
 
-  const maxY = 200
-  const yTicks = [
-    { val: 200, label: '₹200k' },
-    { val: 150, label: '₹150k' },
-    { val: 100, label: '₹100k' },
-    { val: 50, label: '₹50k' },
-    { val: 0, label: '₹0k' },
-  ]
+  const { maxY, yTicks } = useMemo(() => {
+    let inThousandsMode = false
+    let peakVal = 0
+    for (let i = 0; i < chartData.length; i += 1) {
+      const d = chartData[i]
+      if (d?.inThousands) inThousandsMode = true
+      const v = Number(d?.value) || 0
+      if (v > peakVal) peakVal = v
+    }
+    const minCeiling = inThousandsMode ? 50 : peakVal >= 1000 ? 1000 : 100
+    const scaled = computeNiceAxisScale(peakVal, minCeiling, 4)
+    return {
+      maxY: scaled.maxY,
+      yTicks: scaled.yTicks.map((val) => ({
+        val,
+        label: formatCompactRupeeLabel(val, inThousandsMode),
+      })),
+    }
+  }, [chartData])
+  const enableBarTransition = chartData.length <= 20
 
   const getY = (val) => padding.top + chartHeight - (val / maxY) * chartHeight
   const getBarHeight = (val) => (val / maxY) * chartHeight
@@ -64,20 +70,22 @@ export default function DailySalaryChart({ data, height = 230 }) {
       </div>
 
       {/* Main Content */}
-      {chartData.length === 0 ? (
-        <div className="flex h-[180px] items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 my-2">
-          No salary distribution data available for selected filters.
-        </div>
-      ) : (
+      <ChartStateBody
+        loading={loading}
+        error={error}
+        isEmpty={chartData.length === 0}
+        emptyMessage="No salary distribution data available for selected filters."
+        onRetry={onRetry}
+      >
         <ScrollableChartFrame
           height={height}
-          yAxisWidth={48}
+          yAxisWidth={52}
           yTicks={yTicks}
           getY={getY}
           pointCount={chartData.length}
           minPointWidth={minPointWidth}
           fallbackWidth={450}
-          onClearHover={() => setHovered(null)}
+          onClearHover={clearHover}
           tooltip={
             hovered !== null && chartData[hovered.idx]
               ? {
@@ -176,7 +184,7 @@ export default function DailySalaryChart({ data, height = 230 }) {
                         fill={isHovered ? '#0284c7' : 'url(#salaryBarGrad)'}
                         rx="4"
                         opacity={hovered === null || isHovered ? 1 : 0.82}
-                        className="transition-all"
+                        className={enableBarTransition ? 'transition-all' : undefined}
                       />
 
                       <text
@@ -218,8 +226,12 @@ export default function DailySalaryChart({ data, height = 230 }) {
                       fillOpacity="0"
                       style={{ pointerEvents: 'all' }}
                       className="cursor-pointer"
-                      onMouseEnter={() => setHovered({ idx: i, centerX })}
-                      onMouseMove={() => setHovered({ idx: i, centerX })}
+                      onMouseEnter={() =>
+                        setHovered((prev) => (prev?.idx === i ? prev : { idx: i, centerX }))
+                      }
+                      onMouseMove={() =>
+                        setHovered((prev) => (prev?.idx === i ? prev : { idx: i, centerX }))
+                      }
                     />
                   )
                 })}
@@ -227,7 +239,7 @@ export default function DailySalaryChart({ data, height = 230 }) {
             )
           }}
         </ScrollableChartFrame>
-      )}
+      </ChartStateBody>
 
       {/* Legend */}
       <div className="flex items-center justify-center space-x-2 pt-2.5 border-t border-slate-100/90">
@@ -239,3 +251,5 @@ export default function DailySalaryChart({ data, height = 230 }) {
     </div>
   )
 }
+
+export default React.memo(DailySalaryChart)

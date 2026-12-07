@@ -25,11 +25,10 @@ import {
   USER_COLUMNS,
   USER_DATE_KEYS,
   toDateInputValue,
+  toApiDateOrNull,
+  buildUserUpdatePayload,
   isUserInactive,
   getUserDisplayStatus,
-  applyRoleDesignationOverrides,
-  saveRoleDesignationOverride,
-  saveUserLocalOverride,
   buildUsersExportRows,
   formatExportFilename,
   validateUserHierarchySubmission,
@@ -110,10 +109,20 @@ const mapUserFromApi = (user) => {
     empName: user.empName ?? user.name ?? "",
     name: user.name ?? user.empName ?? "",
     fatherName: user.fatherName ?? "",
-    dob: user.dob ?? "",
-    joiningDate: user.dateOfJoining ?? user.joiningDate ?? "",
-    dateOfJoining: user.dateOfJoining ?? user.joiningDate ?? "",
-    leavingDate: user.leavingDate ?? "",
+    dob: user.dob ?? user.date_of_birth ?? "",
+    joiningDate:
+      user.dateOfJoining ??
+      user.date_of_joining ??
+      user.joiningDate ??
+      user.joining_date ??
+      "",
+    dateOfJoining:
+      user.dateOfJoining ??
+      user.date_of_joining ??
+      user.joiningDate ??
+      user.joining_date ??
+      "",
+    leavingDate: user.leavingDate ?? user.leaving_date ?? "",
     companyName: user.companyName ?? "",
     department: user.departmentName ?? user.department ?? "",
     subDepartment: user.subDepartmentName ?? user.subDepartment ?? "",
@@ -131,7 +140,12 @@ const mapUserFromApi = (user) => {
     email: user.email ?? "",
     number: user.mobileNo ?? user.number ?? user.phone ?? "",
     isDojo: (user.isDojo === "Yes" || user.isDojo === true || user.is_dojo === true) ? "Yes" : "No",
-    firstOfDate: user.firstOfDay ?? user.firstOfDate ?? "",
+    firstOfDate:
+      user.firstOfDay ??
+      user.first_of_day ??
+      user.firstOfDate ??
+      user.first_of_date ??
+      "",
     skillLevel: user.skillLevel ?? "",
     salary: user.salary != null ? String(user.salary) : "",
   };
@@ -196,9 +210,9 @@ const buildCreatePayload = (form, lookups = {}) => {
     cardNo: asNullable(form.cardNo),
     empName: String(form.empName || "").trim(),
     fatherName: asNullable(form.fatherName),
-    dob: asNullable(form.dob),
-    dateOfJoining: asNullable(form.joiningDate),
-    leavingDate: asNullable(form.leavingDate),
+    dob: toApiDateOrNull(form.dob),
+    dateOfJoining: toApiDateOrNull(form.joiningDate),
+    leavingDate: toApiDateOrNull(form.leavingDate),
     companyName: asNullable(form.companyName),
     departmentName: asNullable(form.department),
     subDepartmentName: asNullable(form.subDepartment),
@@ -214,7 +228,7 @@ const buildCreatePayload = (form, lookups = {}) => {
     maritalStatus: asNullable(form.maritalStatus),
     mobileNo: asNullable(form.number),
     isDojo: form.isDojo === "Yes",
-    firstOfDay: asNullable(form.firstOfDate),
+    firstOfDay: toApiDateOrNull(form.firstOfDate),
     skillLevel: asNullable(form.skillLevel),
     salary: asNullable(form.salary) === null ? null : Number(form.salary),
     active: !isInactive,
@@ -261,10 +275,10 @@ const buildCreatePayload = (form, lookups = {}) => {
 
   const deptMatch = hasPlantSelection
     ? findMatchingHierarchyOption(
-        form.departmentId,
-        form.department,
-        lookups.departments,
-      )
+      form.departmentId,
+      form.department,
+      lookups.departments,
+    )
     : null;
   const deptId = form.departmentId ?? deptMatch?.id;
   if (
@@ -281,10 +295,10 @@ const buildCreatePayload = (form, lookups = {}) => {
   const subDeptMatch =
     hasPlantSelection && hasHierarchySelection(form.department)
       ? findMatchingHierarchyOption(
-          form.subDepartmentId,
-          form.subDepartment,
-          lookups.subDepartments,
-        )
+        form.subDepartmentId,
+        form.subDepartment,
+        lookups.subDepartments,
+      )
       : null;
   const subDeptId = form.subDepartmentId ?? subDeptMatch?.id;
   if (
@@ -300,13 +314,13 @@ const buildCreatePayload = (form, lookups = {}) => {
 
   const lineMatch =
     hasPlantSelection &&
-    hasHierarchySelection(form.department) &&
-    hasHierarchySelection(form.subDepartment)
+      hasHierarchySelection(form.department) &&
+      hasHierarchySelection(form.subDepartment)
       ? findMatchingHierarchyOption(
-          form.lineId,
-          form.line,
-          lookups.lines,
-        )
+        form.lineId,
+        form.line,
+        lookups.lines,
+      )
       : null;
   const lineId = form.lineId ?? lineMatch?.id;
   if (
@@ -327,14 +341,14 @@ const buildCreatePayload = (form, lookups = {}) => {
 
   const machineMatch =
     hasPlantSelection &&
-    hasHierarchySelection(form.department) &&
-    hasHierarchySelection(form.subDepartment) &&
-    hasHierarchySelection(form.line)
+      hasHierarchySelection(form.department) &&
+      hasHierarchySelection(form.subDepartment) &&
+      hasHierarchySelection(form.line)
       ? findMatchingHierarchyOption(
-          form.machineId,
-          form.machine,
-          lookups.machines,
-        )
+        form.machineId,
+        form.machine,
+        lookups.machines,
+      )
       : null;
   const machineId = form.machineId ?? machineMatch?.id;
   if (
@@ -366,29 +380,25 @@ const buildUpdatePayload = (form, lookups = {}) => {
   const cleanEmpName = String(form.empName || "").trim();
   const cleanPayCode = asNullable(form.payCode);
   const cleanEmail = String(form.email || "").trim();
-  const cleanJoiningDate = asNullable(form.joiningDate);
+  const cleanDob = toApiDateOrNull(form.dob);
+  const cleanJoiningDate = toApiDateOrNull(form.joiningDate);
+  const cleanLeavingDate = toApiDateOrNull(form.leavingDate);
+  const cleanFirstOfDay = toApiDateOrNull(form.firstOfDate);
   const cleanNumber = asNullable(form.number);
 
   const payload = {
     payCode: cleanPayCode,
-    paycode: cleanPayCode,
     cardNo: asNullable(form.cardNo),
     empName: cleanEmpName,
-    name: cleanEmpName,
     fatherName: asNullable(form.fatherName),
-    dob: asNullable(form.dob),
+    dob: cleanDob,
     dateOfJoining: cleanJoiningDate,
-    joiningDate: cleanJoiningDate,
-    leavingDate: asNullable(form.leavingDate),
+    leavingDate: cleanLeavingDate,
     companyName: asNullable(form.companyName),
     departmentName: asNullable(form.department),
-    department: asNullable(form.department),
     subDepartmentName: asNullable(form.subDepartment),
-    subDepartment: asNullable(form.subDepartment),
     lineName: asNullable(form.line),
-    line: asNullable(form.line),
     machineName: asNullable(form.machine),
-    machine: asNullable(form.machine),
     shift: asNullable(form.shift),
     plantLocation: asNullable(form.plantLocation),
     grade: asNullable(form.grade),
@@ -397,17 +407,12 @@ const buildUpdatePayload = (form, lookups = {}) => {
     gender: asNullable(form.gender),
     bloodGroup: asNullable(form.bloodGroup),
     maritalStatus: asNullable(form.maritalStatus),
-    maritalState: asNullable(form.maritalStatus),
     mobileNo: cleanNumber,
-    number: cleanNumber,
     isDojo: form.isDojo === "Yes",
-    is_dojo: form.isDojo === "Yes",
-    firstOfDay: asNullable(form.firstOfDate),
-    firstOfDate: asNullable(form.firstOfDate),
+    firstOfDay: cleanFirstOfDay,
     skillLevel: asNullable(form.skillLevel),
     salary: asNullable(form.salary) === null ? null : Number(form.salary),
     active: !isInactive,
-    is_active: !isInactive,
   };
 
   if (cleanEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -420,7 +425,6 @@ const buildUpdatePayload = (form, lookups = {}) => {
       : Number(form.plant);
   if (asNullable(form.plantId ?? form.plant) !== null && Number.isFinite(plantId)) {
     payload.plantId = plantId;
-    payload.plant_id = plantId;
   } else if (form.plantLocation) {
     const matchedPlant = lookups.plants?.find(
       (p) =>
@@ -430,7 +434,6 @@ const buildUpdatePayload = (form, lookups = {}) => {
     );
     if (matchedPlant?.id != null && Number.isFinite(Number(matchedPlant.id))) {
       payload.plantId = Number(matchedPlant.id);
-      payload.plant_id = Number(matchedPlant.id);
     }
   }
 
@@ -452,9 +455,7 @@ const buildUpdatePayload = (form, lookups = {}) => {
 
   if (!hasPlantSelection || !hasHierarchySelection(form.department)) {
     payload.departmentName = null;
-    payload.department = null;
     payload.departmentId = null;
-    payload.department_id = null;
   } else {
     const deptMatch = findMatchingHierarchyOption(
       form.departmentId,
@@ -464,7 +465,6 @@ const buildUpdatePayload = (form, lookups = {}) => {
     const deptId = form.departmentId ?? deptMatch?.id;
     if (hasHierarchySelection(deptId) && Number.isFinite(Number(deptId))) {
       payload.departmentId = Number(deptId);
-      payload.department_id = Number(deptId);
     }
   }
 
@@ -474,9 +474,7 @@ const buildUpdatePayload = (form, lookups = {}) => {
     !hasHierarchySelection(form.subDepartment)
   ) {
     payload.subDepartmentName = null;
-    payload.subDepartment = null;
     payload.subDepartmentId = null;
-    payload.sub_department_id = null;
   } else {
     const subDeptMatch = findMatchingHierarchyOption(
       form.subDepartmentId,
@@ -486,7 +484,6 @@ const buildUpdatePayload = (form, lookups = {}) => {
     const subDeptId = form.subDepartmentId ?? subDeptMatch?.id;
     if (hasHierarchySelection(subDeptId) && Number.isFinite(Number(subDeptId))) {
       payload.subDepartmentId = Number(subDeptId);
-      payload.sub_department_id = Number(subDeptId);
     }
   }
 
@@ -497,9 +494,7 @@ const buildUpdatePayload = (form, lookups = {}) => {
     !hasHierarchySelection(form.line)
   ) {
     payload.lineName = null;
-    payload.line = null;
     payload.lineId = null;
-    payload.line_id = null;
   } else {
     const lineMatch = findMatchingHierarchyOption(
       form.lineId,
@@ -509,18 +504,18 @@ const buildUpdatePayload = (form, lookups = {}) => {
     const lineId = form.lineId ?? lineMatch?.id;
     if (hasHierarchySelection(lineId) && Number.isFinite(Number(lineId))) {
       payload.lineId = Number(lineId);
-      payload.line_id = Number(lineId);
     }
   }
 
   if (
+    !hasPlantSelection ||
     !hasHierarchySelection(form.department) ||
     !hasHierarchySelection(form.subDepartment) ||
     !hasHierarchySelection(form.line) ||
     !hasHierarchySelection(form.machine)
   ) {
+    payload.machineName = null;
     payload.machineId = null;
-    payload.machine_id = null;
   } else {
     const machineMatch = findMatchingHierarchyOption(
       form.machineId,
@@ -530,14 +525,13 @@ const buildUpdatePayload = (form, lookups = {}) => {
     const machineId = form.machineId ?? machineMatch?.id;
     if (hasHierarchySelection(machineId) && Number.isFinite(Number(machineId))) {
       payload.machineId = Number(machineId);
-      payload.machine_id = Number(machineId);
     }
   }
 
   const password = asNullable(form.password);
   if (password !== null) payload.password = password;
 
-  return payload;
+  return buildUserUpdatePayload(payload);
 };
 
 const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
@@ -629,12 +623,12 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
           const loadedPlants =
             plantRes.status === "fulfilled"
               ? normalizeList(plantRes.value?.data, [
-                  "plantLocation",
-                  "plantName",
-                  "name",
-                  "plant_name",
-                  "location",
-                ])
+                "plantLocation",
+                "plantName",
+                "name",
+                "plant_name",
+                "location",
+              ])
               : [];
           if (plantRes.status === "fulfilled") {
             setPlants(loadedPlants);
@@ -701,11 +695,11 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
                   hasHierarchySelection(d.raw?.plantName),
               )
                 ? filterDepartmentsForPlant(
-                    loadedDepartments,
-                    prev.plantId ?? prev.plantLocation,
-                    loadedPlants,
-                    { fromScopedEndpoint: false },
-                  )
+                  loadedDepartments,
+                  prev.plantId ?? prev.plantLocation,
+                  loadedPlants,
+                  { fromScopedEndpoint: false },
+                )
                 : loadedDepartments;
               const matched = findMatchingHierarchyOption(
                 prev.departmentId,
@@ -970,8 +964,7 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       try {
         const response = await UserApi.getUsers({ limit: MAX_USERS_PAGE });
         if (!cancelled) {
-          const raw = mapUsersFromApi(response.data);
-          setUsers(applyRoleDesignationOverrides(raw));
+          setUsers(mapUsersFromApi(response.data));
         }
       } catch (error) {
         if (!cancelled) {
@@ -981,15 +974,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
             navigate("/");
             return;
           }
-          const localUsers = applyRoleDesignationOverrides([]);
-          if (localUsers.length > 0) {
-            setUsers(localUsers);
-            setLoadError("");
-          } else {
-            setLoadError(
-              getApiErrorMessage(error, "Unable to load users. Please try again."),
-            );
-          }
+          setUsers([]);
+          setLoadError(
+            getApiErrorMessage(error, "Unable to load users. Please try again."),
+          );
         }
         console.error("Get users API error:", error);
       } finally {
@@ -1004,125 +992,12 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     };
   }, [reloadKey, setUsers, navigate]);
 
-  // Real-time synchronization of Role Assignments to LMS Users Designation column
-  useEffect(() => {
-    // Apply any saved role designation overrides on initial load
-    setUsers((prev) => applyRoleDesignationOverrides(prev));
-
-    const handleRoleSync = (event) => {
-      const detail = event?.detail;
-      if (!detail) {
-        setUsers((prev) => applyRoleDesignationOverrides(prev));
-        return;
-      }
-
-      setUsers((prev) =>
-        prev.map((u) => {
-          const uId = u.id != null ? String(u.id) : "";
-          const uPayCode = u.payCode ? String(u.payCode).trim() : "";
-          const uEmail = u.email ? String(u.email).trim().toLowerCase() : "";
-          const uName = (u.empName || u.name || "").trim().toLowerCase();
-
-          const isMatch =
-            (detail.userId != null && uId === String(detail.userId)) ||
-            (detail.payCode && uPayCode === String(detail.payCode).trim()) ||
-            (detail.email && uEmail === String(detail.email).trim().toLowerCase()) ||
-            (detail.name && uName === String(detail.name).trim().toLowerCase());
-
-          if (isMatch) {
-            return {
-              ...u,
-              designation: detail.designation || detail.roleName,
-              role: detail.roleName,
-              roleName: detail.roleName,
-            };
-          }
-          return u;
-        })
-      );
-    };
-
-    const handleUserUpdated = (event) => {
-      const detail = event?.detail;
-      if (!detail || typeof detail !== "object") {
-        setUsers((prev) => applyRoleDesignationOverrides(prev));
-        return;
-      }
-
-      setUsers((prev) => {
-        const dId = detail.id != null ? String(detail.id) : "";
-        const dPay = detail.payCode ? String(detail.payCode).trim().toLowerCase() : "";
-        const dEmail = detail.email ? String(detail.email).trim().toLowerCase() : "";
-
-        let found = false;
-        const updated = prev.map((u) => {
-          const uId = u.id != null ? String(u.id) : "";
-          const uPay = u.payCode ? String(u.payCode).trim().toLowerCase() : "";
-          const uEmail = u.email ? String(u.email).trim().toLowerCase() : "";
-          const isMatch =
-            (dId && uId === dId) ||
-            (dPay && uPay === dPay) ||
-            (dEmail && uEmail === dEmail);
-          if (!isMatch) return u;
-          found = true;
-          return { ...u, ...detail };
-        });
-
-        return found ? updated : [{ ...detail, sno: 1 }, ...updated];
-      });
-    };
-
-    window.addEventListener("ntf:user-role-updated", handleRoleSync);
-    window.addEventListener("ntf:user-updated", handleUserUpdated);
-    window.addEventListener("storage", handleRoleSync);
-
-    return () => {
-      window.removeEventListener("ntf:user-role-updated", handleRoleSync);
-      window.removeEventListener("ntf:user-updated", handleUserUpdated);
-      window.removeEventListener("storage", handleRoleSync);
-    };
-  }, [setUsers]);
-
-  const refreshUsers = async (updatedOverride = null) => {
+  const refreshUsers = useCallback(async () => {
     try {
       const response = await UserApi.getUsers({ limit: MAX_USERS_PAGE });
-      const apiUsers = applyRoleDesignationOverrides(mapUsersFromApi(response.data));
+      const apiUsers = mapUsersFromApi(response.data);
       setLoadError("");
-
-      if (updatedOverride && (updatedOverride.id != null || updatedOverride.payCode != null)) {
-        const overrideId = updatedOverride.id != null ? String(updatedOverride.id) : null;
-        const overridePayCode = updatedOverride.payCode ? String(updatedOverride.payCode) : null;
-
-        const exists = apiUsers.some(
-          (u) =>
-            (overrideId && String(u.id) === overrideId) ||
-            (overridePayCode && String(u.payCode) === overridePayCode),
-        );
-
-        if (exists) {
-          setUsers(
-            apiUsers.map((u) => {
-              const isMatch =
-                (overrideId && String(u.id) === overrideId) ||
-                (overridePayCode && String(u.payCode) === overridePayCode);
-
-              return isMatch
-                ? {
-                  ...u,
-                  ...updatedOverride,
-                  status: updatedOverride.status,
-                  active: updatedOverride.active,
-                  is_active: updatedOverride.is_active,
-                }
-                : u;
-            }),
-          );
-        } else {
-          setUsers([updatedOverride, ...apiUsers]);
-        }
-      } else {
-        setUsers(apiUsers);
-      }
+      setUsers(apiUsers);
       return true;
     } catch (error) {
       console.error("Refresh users error:", error);
@@ -1131,7 +1006,40 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       );
       return false;
     }
-  };
+  }, [setUsers]);
+
+  // Sync via live backend re-fetch when cross-page role/user events fire
+  useEffect(() => {
+    const handleRoleSync = () => {
+      refreshUsers();
+    };
+
+    const handleUserUpdated = (event) => {
+      const detail = event?.detail;
+      if (detail && detail._localAdded) {
+        setUsers((prev) => {
+          const dId = detail.id != null ? String(detail.id) : "";
+          const dPay = detail.payCode ? String(detail.payCode).trim().toLowerCase() : "";
+          const exists = prev.some(
+            (u) =>
+              (dId && String(u.id) === dId) ||
+              (dPay && String(u.payCode || "").trim().toLowerCase() === dPay),
+          );
+          return exists ? prev : [{ ...detail, sno: 1 }, ...prev];
+        });
+        return;
+      }
+      refreshUsers();
+    };
+
+    window.addEventListener("ntf:user-role-updated", handleRoleSync);
+    window.addEventListener("ntf:user-updated", handleUserUpdated);
+
+    return () => {
+      window.removeEventListener("ntf:user-role-updated", handleRoleSync);
+      window.removeEventListener("ntf:user-updated", handleUserUpdated);
+    };
+  }, [refreshUsers, setUsers]);
 
   /* ===================== UPLOAD EXCEL ===================== */
 
@@ -1164,8 +1072,7 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       setCurrentPage(1);
       await refreshUsers();
       showSuccess(
-        `Excel uploaded successfully! ${summary.inserted ?? 0} added, ${
-          summary.updated ?? 0
+        `Excel uploaded successfully! ${summary.inserted ?? 0} added, ${summary.updated ?? 0
         } updated.`,
       );
     } catch (error) {
@@ -1218,8 +1125,7 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       });
 
       showSuccess(
-        `Excel downloaded successfully! Exported ${result.count} ${
-          result.count === 1 ? "user" : "users"
+        `Excel downloaded successfully! Exported ${result.count} ${result.count === 1 ? "user" : "users"
         } to ${result.fileName}.`,
       );
     } catch (error) {
@@ -1326,17 +1232,17 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     // Pre-populate Plant first, then reconcile Department -> Sub-Department -> Line -> Machine
     const matchedDeptMeta =
       !hasHierarchySelection(user.plantLocation) &&
-      !hasHierarchySelection(user.plantName) &&
-      !hasHierarchySelection(user.plant) &&
-      !hasHierarchySelection(user.plantId)
+        !hasHierarchySelection(user.plantName) &&
+        !hasHierarchySelection(user.plant) &&
+        !hasHierarchySelection(user.plantId)
         ? findMatchingHierarchyOption(user.departmentId, user.department, departments)
         : null;
 
     const initialPlantId = hasHierarchySelection(user.plantId)
       ? user.plantId
       : matchedDeptMeta?.option?.plantId ??
-        matchedDeptMeta?.option?.raw?.plantId ??
-        null;
+      matchedDeptMeta?.option?.raw?.plantId ??
+      null;
     const initialPlantLocation =
       user.plantLocation ||
       user.plantName ||
@@ -1356,8 +1262,8 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     const scopedInitialDepts =
       hasHierarchySelection(initialPlantKey) && hasDeptPlantMeta
         ? filterDepartmentsForPlant(departments, initialPlantKey, plants, {
-            fromScopedEndpoint: false,
-          })
+          fromScopedEndpoint: false,
+        })
         : departments;
 
     const reconciledHierarchy = reconcileUserHierarchyState(
@@ -1386,9 +1292,11 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       payCode: user.payCode || user.paycode || "",
       cardNo: user.cardNo || "",
       fatherName: user.fatherName || "",
-      dob: toDateInputValue(user.dob || ""),
-      joiningDate: toDateInputValue(user.joiningDate || user.dateOfJoining || ""),
-      leavingDate: toDateInputValue(user.leavingDate || ""),
+      dob: toDateInputValue(user.dob || user.date_of_birth || ""),
+      joiningDate: toDateInputValue(
+        user.joiningDate || user.dateOfJoining || user.date_of_joining || user.joining_date || "",
+      ),
+      leavingDate: toDateInputValue(user.leavingDate || user.leaving_date || ""),
       companyName: user.companyName || "",
       department: reconciledHierarchy.department,
       departmentId: reconciledHierarchy.departmentId,
@@ -1410,7 +1318,9 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       email: user.email || "",
       number: user.number || user.mobileNo || user.phone || "",
       isDojo: (user.isDojo === "Yes" || user.isDojo === true || user.is_dojo === true) ? "Yes" : "No",
-      firstOfDate: toDateInputValue(user.firstOfDate || user.firstOfDay || ""),
+      firstOfDate: toDateInputValue(
+        user.firstOfDate || user.firstOfDay || user.first_of_date || user.first_of_day || "",
+      ),
       skillLevel: user.skillLevel || "",
       salary: user.salary != null ? String(user.salary) : "",
       status: currentStatus,
@@ -1481,178 +1391,51 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
 
       if (editingUser) {
         const payload = buildUpdatePayload(nextForm, lookups);
-        let apiUser = {};
-        let apiSucceeded = false;
+        const response = await UserApi.updateUser(editingUser.id, payload);
+        const rawUpdated =
+          response?.data?.user ?? response?.data?.data ?? response?.data;
+        const apiUser = rawUpdated ? mapUserFromApi(rawUpdated) : null;
 
-        try {
-          const response = await UserApi.updateUser(
-            editingUser.id,
-            payload,
+        if (apiUser && apiUser.id != null) {
+          setUsers((prevUsers) =>
+            prevUsers.map((u) =>
+              String(u.id) === String(editingUser.id)
+                ? { ...apiUser, sno: u.sno || apiUser.sno }
+                : u,
+            ),
           );
-          if (response?.data) {
-            apiUser = mapUserFromApi(response.data);
-            apiSucceeded = true;
-          }
-        } catch (apiError) {
-          console.warn("UserApi.updateUser warning or error:", apiError);
-          if (apiError?.response?.status === 401) {
-            clearSession();
-            showToast("Access Denied: You have to login first.");
-            navigate("/");
-            return;
-          }
         }
 
-        // Derive unambiguous status & active values
-        const isInactive = isUserInactive(nextForm);
-        const finalStatus = isInactive ? "Inactive" : "Active";
-        const finalActive = !isInactive;
-
-        // Merge: original row -> nextForm edits -> mapped apiUser fields
-        const updatedRow = {
-          ...editingUser,
-          ...nextForm,
-          id: editingUser.id,
-          sno: editingUser.sno || nextForm.sno,
-          empName: nextForm.empName || apiUser.empName || editingUser.empName,
-          name: nextForm.empName || apiUser.empName || editingUser.empName,
-          payCode: nextForm.payCode || apiUser.payCode || editingUser.payCode,
-          cardNo: nextForm.cardNo ?? apiUser.cardNo ?? editingUser.cardNo,
-          fatherName: nextForm.fatherName ?? apiUser.fatherName ?? editingUser.fatherName,
-          dob: nextForm.dob ?? apiUser.dob ?? editingUser.dob,
-          joiningDate: nextForm.joiningDate ?? apiUser.joiningDate ?? editingUser.joiningDate,
-          dateOfJoining: nextForm.joiningDate ?? apiUser.joiningDate ?? editingUser.joiningDate,
-          leavingDate: nextForm.leavingDate ?? apiUser.leavingDate ?? editingUser.leavingDate,
-          companyName: nextForm.companyName ?? apiUser.companyName ?? editingUser.companyName,
-          department: hasHierarchySelection(nextForm.department)
-            ? nextForm.department
-            : "",
-          departmentId: hasHierarchySelection(nextForm.department)
-            ? (nextForm.departmentId ?? apiUser.departmentId ?? editingUser.departmentId ?? null)
-            : null,
-          subDepartment:
-            hasHierarchySelection(nextForm.department) &&
-            hasHierarchySelection(nextForm.subDepartment)
-              ? nextForm.subDepartment
-              : "",
-          subDepartmentId:
-            hasHierarchySelection(nextForm.department) &&
-            hasHierarchySelection(nextForm.subDepartment)
-              ? (nextForm.subDepartmentId ??
-                apiUser.subDepartmentId ??
-                editingUser.subDepartmentId ??
-                null)
-              : null,
-          line:
-            hasHierarchySelection(nextForm.department) &&
-            hasHierarchySelection(nextForm.subDepartment) &&
-            hasHierarchySelection(nextForm.line)
-              ? nextForm.line
-              : "",
-          lineId:
-            hasHierarchySelection(nextForm.department) &&
-            hasHierarchySelection(nextForm.subDepartment) &&
-            hasHierarchySelection(nextForm.line)
-              ? (nextForm.lineId ?? apiUser.lineId ?? editingUser.lineId ?? null)
-              : null,
-          machine:
-            hasHierarchySelection(nextForm.department) &&
-            hasHierarchySelection(nextForm.subDepartment) &&
-            hasHierarchySelection(nextForm.line) &&
-            hasHierarchySelection(nextForm.machine)
-              ? nextForm.machine
-              : "",
-          machineId:
-            hasHierarchySelection(nextForm.department) &&
-            hasHierarchySelection(nextForm.subDepartment) &&
-            hasHierarchySelection(nextForm.line) &&
-            hasHierarchySelection(nextForm.machine)
-              ? (nextForm.machineId ??
-                apiUser.machineId ??
-                editingUser.machineId ??
-                null)
-              : null,
-          shift: nextForm.shift ?? apiUser.shift ?? editingUser.shift,
-          plant: nextForm.plant ?? apiUser.plant ?? editingUser.plant,
-          plantLocation: nextForm.plantLocation ?? apiUser.plantLocation ?? editingUser.plantLocation,
-          grade: nextForm.grade ?? apiUser.grade ?? editingUser.grade,
-          designation: nextForm.designation ?? apiUser.designation ?? editingUser.designation,
-          category: nextForm.category ?? apiUser.category ?? editingUser.category,
-          gender: nextForm.gender ?? apiUser.gender ?? editingUser.gender,
-          bloodGroup: nextForm.bloodGroup ?? apiUser.bloodGroup ?? editingUser.bloodGroup,
-          maritalStatus: nextForm.maritalStatus ?? apiUser.maritalStatus ?? editingUser.maritalStatus,
-          email: nextForm.email ?? apiUser.email ?? editingUser.email,
-          number: nextForm.number ?? apiUser.number ?? editingUser.number,
-          isDojo: nextForm.isDojo ?? apiUser.isDojo ?? editingUser.isDojo,
-          firstOfDate: nextForm.firstOfDate ?? apiUser.firstOfDate ?? editingUser.firstOfDate,
-          skillLevel: nextForm.skillLevel ?? apiUser.skillLevel ?? editingUser.skillLevel,
-          salary: nextForm.salary ?? apiUser.salary ?? editingUser.salary,
-          status: finalStatus,
-          active: finalActive,
-          is_active: finalActive,
-        };
-
-        // Immediately update React state with updated user object
-        setUsers((prevUsers) =>
-          prevUsers.map((u) => {
-            const isMatch =
-              (u.id != null && editingUser.id != null && String(u.id) === String(editingUser.id)) ||
-              (u.payCode && editingUser.payCode && String(u.payCode) === String(editingUser.payCode));
-
-            return isMatch ? updatedRow : u;
-          }),
-        );
-
-        // Save local override so reload/re-render retains the edits
-        saveUserLocalOverride(updatedRow);
-
-        // Sync designation change across User Role Assignments tab and User Profile page
-        if (updatedRow.designation) {
-          saveRoleDesignationOverride(updatedRow, updatedRow.designation, null);
+        if (apiUser) {
+          window.dispatchEvent(
+            new CustomEvent("ntf:user-updated", {
+              detail: apiUser,
+            }),
+          );
         }
-
-        // Dispatch custom events for instant cross-component/page syncing
-        window.dispatchEvent(
-          new CustomEvent("ntf:user-updated", {
-            detail: updatedRow,
-          })
-        );
 
         setFormModalOpen(false);
+        setEditingUser(null);
         showToast("User updated successfully.");
-
-        // If backend succeeded, fetch fresh server state while preserving our latest merged edits
-        if (apiSucceeded) {
-          await refreshUsers(updatedRow);
-        }
+        await refreshUsers();
       } else {
         const payload = buildCreatePayload(nextForm, lookups);
         const response = await UserApi.createUser(payload);
-        const isInactive = isUserInactive(nextForm);
-        const finalStatus = isInactive ? "Inactive" : "Active";
-        const finalActive = !isInactive;
+        const rawCreated =
+          response?.data?.user ?? response?.data?.data ?? response?.data;
+        const apiUser = rawCreated ? mapUserFromApi(rawCreated) : null;
 
-        const apiUser = response?.data ? mapUserFromApi(response.data) : {};
-        const newUser = {
-          ...nextForm,
-          ...apiUser,
-          id: apiUser.id ?? Date.now(),
-          status: finalStatus,
-          active: finalActive,
-          is_active: finalActive,
-        };
+        if (apiUser) {
+          window.dispatchEvent(
+            new CustomEvent("ntf:user-updated", {
+              detail: apiUser,
+            }),
+          );
+        }
 
-        saveUserLocalOverride(newUser);
-        window.dispatchEvent(
-          new CustomEvent("ntf:user-updated", {
-            detail: newUser,
-          }),
-        );
-
-        setUsers((prevUsers) => [newUser, ...prevUsers]);
         setFormModalOpen(false);
         showToast("User added successfully.");
-        await refreshUsers(newUser);
+        await refreshUsers();
       }
 
       setFormModalOpen(false);
@@ -1779,10 +1562,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     if (field.key === "department") {
       const matchedDept = modalHasPlant
         ? findMatchingHierarchyOption(
-            form.departmentId,
-            value,
-            modalDepartmentOptions,
-          )
+          form.departmentId,
+          value,
+          modalDepartmentOptions,
+        )
         : null;
       const activeValue = modalHasPlant
         ? matchedDept
@@ -1794,11 +1577,11 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       const rawOptions = modalDepartmentOptions.map((d) => d.name);
       const options =
         modalHasPlant &&
-        modalLoadingDepts &&
-        activeValue &&
-        !rawOptions.some(
-          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
-        )
+          modalLoadingDepts &&
+          activeValue &&
+          !rawOptions.some(
+            (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+          )
           ? [activeValue, ...rawOptions]
           : rawOptions;
 
@@ -1827,11 +1610,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
                 machineId: null,
               }));
             }}
-            className={`${inputClass} appearance-none pr-9 ${
-              !modalHasPlant
-                ? "bg-slate-100 opacity-50 cursor-not-allowed"
-                : "bg-white cursor-pointer"
-            }`}
+            className={`${inputClass} appearance-none pr-9 ${!modalHasPlant
+              ? "bg-slate-100 opacity-50 cursor-not-allowed"
+              : "bg-white cursor-pointer"
+              }`}
           >
             <option value="">
               {!modalHasPlant
@@ -1856,10 +1638,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     if (field.key === "subDepartment") {
       const matchedSub = modalHasDept
         ? findMatchingHierarchyOption(
-            form.subDepartmentId,
-            value,
-            modalSubDepartmentOptions,
-          )
+          form.subDepartmentId,
+          value,
+          modalSubDepartmentOptions,
+        )
         : null;
       const activeValue = modalHasDept
         ? matchedSub
@@ -1869,10 +1651,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       const rawOptions = modalSubDepartmentOptions.map((sd) => sd.name);
       const options =
         modalHasDept &&
-        activeValue &&
-        !rawOptions.some(
-          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
-        )
+          activeValue &&
+          !rawOptions.some(
+            (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+          )
           ? [activeValue, ...rawOptions]
           : rawOptions;
 
@@ -1899,11 +1681,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
                 machineId: null,
               }));
             }}
-            className={`${inputClass} appearance-none pr-9 ${
-              !modalHasDept
-                ? "bg-slate-100 opacity-50 cursor-not-allowed"
-                : "bg-white cursor-pointer"
-            }`}
+            className={`${inputClass} appearance-none pr-9 ${!modalHasDept
+              ? "bg-slate-100 opacity-50 cursor-not-allowed"
+              : "bg-white cursor-pointer"
+              }`}
           >
             <option value="">
               {!modalHasDept
@@ -1937,10 +1718,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       const rawOptions = modalLineOptions.map((l) => l.name);
       const options =
         modalHasSubDept &&
-        activeValue &&
-        !rawOptions.some(
-          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
-        )
+          activeValue &&
+          !rawOptions.some(
+            (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+          )
           ? [activeValue, ...rawOptions]
           : rawOptions;
 
@@ -1965,11 +1746,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
                 machineId: null,
               }));
             }}
-            className={`${inputClass} appearance-none pr-9 ${
-              !modalHasSubDept
-                ? "bg-slate-100 opacity-50 cursor-not-allowed"
-                : "bg-white cursor-pointer"
-            }`}
+            className={`${inputClass} appearance-none pr-9 ${!modalHasSubDept
+              ? "bg-slate-100 opacity-50 cursor-not-allowed"
+              : "bg-white cursor-pointer"
+              }`}
           >
             <option value="">
               {!modalHasSubDept
@@ -1994,10 +1774,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     if (field.key === "machine") {
       const matchedMachine = modalHasLine
         ? findMatchingHierarchyOption(
-            form.machineId,
-            value,
-            modalMachineOptions,
-          )
+          form.machineId,
+          value,
+          modalMachineOptions,
+        )
         : null;
       const activeValue = modalHasLine
         ? matchedMachine
@@ -2007,10 +1787,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       const rawOptions = modalMachineOptions.map((m) => m.name);
       const options =
         modalHasLine &&
-        activeValue &&
-        !rawOptions.some(
-          (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
-        )
+          activeValue &&
+          !rawOptions.some(
+            (opt) => opt.toLowerCase() === String(activeValue).toLowerCase(),
+          )
           ? [activeValue, ...rawOptions]
           : rawOptions;
 
@@ -2032,11 +1812,10 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
                 machineId: machObj?.id ?? null,
               }));
             }}
-            className={`${inputClass} appearance-none pr-9 ${
-              !modalHasLine
-                ? "bg-slate-100 opacity-50 cursor-not-allowed"
-                : "bg-white cursor-pointer"
-            }`}
+            className={`${inputClass} appearance-none pr-9 ${!modalHasLine
+              ? "bg-slate-100 opacity-50 cursor-not-allowed"
+              : "bg-white cursor-pointer"
+              }`}
           >
             <option value="">
               {!modalHasLine

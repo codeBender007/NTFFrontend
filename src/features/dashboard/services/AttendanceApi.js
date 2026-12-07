@@ -6,40 +6,87 @@ const NO_CACHE_HEADERS = {
   Expires: "0",
 };
 
+const RESPONSE_CACHE_TTL_MS = 30000;
+const MAX_CACHE_ENTRIES = 40;
+const responseCache = new Map();
+
+const stableParamsKey = (endpoint, params = {}) => {
+  const sorted = Object.keys(params || {})
+    .sort()
+    .reduce((acc, k) => {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== "") {
+        acc[k] = params[k];
+      }
+      return acc;
+    }, {});
+  return `${endpoint}:${JSON.stringify(sorted)}`;
+};
+
+const cachedGet = async (endpoint, params, config, fetcher) => {
+  const forceRefresh = config?.forceRefresh === true;
+  const cacheKey = stableParamsKey(endpoint, params);
+
+  if (!forceRefresh) {
+    const cached = responseCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < RESPONSE_CACHE_TTL_MS) {
+      return cached.value;
+    }
+  }
+
+  const response = await fetcher();
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey !== undefined) responseCache.delete(oldestKey);
+  }
+  responseCache.set(cacheKey, { ts: Date.now(), value: response });
+  return response;
+};
+
 const AttendanceApi = {
+  clearCache: () => {
+    responseCache.clear();
+  },
+
   /**
    * POST /api/v1/dashboard/attendance/upload-excel
    * Upload and process Attendance Muster Roll Excel/CSV file.
    */
-  uploadExcel: (formData, onUploadProgress, config = {}) =>
-    api.post("/dashboard/attendance/upload-excel", formData, {
+  uploadExcel: async (formData, onUploadProgress, config = {}) => {
+    const res = await api.post("/dashboard/attendance/upload-excel", formData, {
       headers: {
         "Content-Type": "multipart/form-data",
       },
       timeout: 120000,
       onUploadProgress,
       ...config,
-    }),
+    });
+    responseCache.clear();
+    return res;
+  },
 
   /**
    * GET /api/v1/dashboard/attendance/
-   * List matched employee attendance summary records with hierarchy, shift, and date filters.
+   * List matched employee attendance summary records with hierarchy, shift, date, and pagination filters.
    * Requests include_daily_logs=true by default so dailyLogs (AttendanceDayCell[]) are available.
    */
-  getAttendance: (params = {}, config = {}) =>
-    api.get("/dashboard/attendance/", {
-      timeout: 15000,
-      ...config,
-      headers: {
-        ...NO_CACHE_HEADERS,
-        ...(config.headers || {}),
-      },
-      params: {
-        include_daily_logs: true,
-        limit: 500,
-        ...params,
-      },
-    }),
+  getAttendance: (params = {}, config = {}) => {
+    const resolvedParams = {
+      include_daily_logs: true,
+      limit: 25,
+      ...params,
+    };
+    return cachedGet("/dashboard/attendance/", resolvedParams, config, () =>
+      api.get("/dashboard/attendance/", {
+        timeout: 45000,
+        ...config,
+        headers: {
+          ...NO_CACHE_HEADERS,
+          ...(config.headers || {}),
+        },
+        params: resolvedParams,
+      })
+    );
+  },
 
   /**
    * GET /api/v1/dashboard/attendance/logs
@@ -47,7 +94,7 @@ const AttendanceApi = {
    */
   getLogs: (params = {}, config = {}) =>
     api.get("/dashboard/attendance/logs", {
-      timeout: 15000,
+      timeout: 45000,
       ...config,
       headers: {
         ...NO_CACHE_HEADERS,
@@ -105,7 +152,7 @@ const AttendanceApi = {
    */
   getAnalytics: (params = {}, config = {}) =>
     api.get("/dashboard/attendance/analytics", {
-      timeout: 15000,
+      timeout: 45000,
       ...config,
       headers: {
         ...NO_CACHE_HEADERS,
@@ -119,30 +166,34 @@ const AttendanceApi = {
    * Fetch aggregated Attendance KPI summary counts (matched users only).
    */
   getSummary: (params = {}, config = {}) =>
-    api.get("/dashboard/attendance/summary", {
-      timeout: 15000,
-      ...config,
-      headers: {
-        ...NO_CACHE_HEADERS,
-        ...(config.headers || {}),
-      },
-      params,
-    }),
+    cachedGet("/dashboard/attendance/summary", params, config, () =>
+      api.get("/dashboard/attendance/summary", {
+        timeout: 30000,
+        ...config,
+        headers: {
+          ...NO_CACHE_HEADERS,
+          ...(config.headers || {}),
+        },
+        params,
+      })
+    ),
 
   /**
    * GET /api/v1/dashboard/attendance/periods
    * List all uploaded attendance periods with matched and unmatched counts.
    */
   getPeriods: (params = {}, config = {}) =>
-    api.get("/dashboard/attendance/periods", {
-      timeout: 15000,
-      ...config,
-      headers: {
-        ...NO_CACHE_HEADERS,
-        ...(config.headers || {}),
-      },
-      params,
-    }),
+    cachedGet("/dashboard/attendance/periods", params, config, () =>
+      api.get("/dashboard/attendance/periods", {
+        timeout: 30000,
+        ...config,
+        headers: {
+          ...NO_CACHE_HEADERS,
+          ...(config.headers || {}),
+        },
+        params,
+      })
+    ),
 
   /**
    * GET /api/v1/dashboard/attendance/unmatched
@@ -150,7 +201,7 @@ const AttendanceApi = {
    */
   getUnmatched: (params = {}, config = {}) =>
     api.get("/dashboard/attendance/unmatched", {
-      timeout: 15000,
+      timeout: 30000,
       ...config,
       headers: {
         ...NO_CACHE_HEADERS,
@@ -166,12 +217,12 @@ const AttendanceApi = {
    * POST /api/v1/dashboard/attendance/unmatched/sync
    * Re-sync PENDING unmatched records whose payCode now exists in Users.
    */
-  syncUnmatched: (paramsOrPayload = {}, config = {}) => {
+  syncUnmatched: async (paramsOrPayload = {}, config = {}) => {
     const payCode =
       typeof paramsOrPayload === "string"
         ? paramsOrPayload
         : paramsOrPayload?.pay_code ?? paramsOrPayload?.payCode;
-    return api.post("/dashboard/attendance/unmatched/sync", null, {
+    const res = await api.post("/dashboard/attendance/unmatched/sync", null, {
       timeout: 30000,
       ...config,
       params: {
@@ -179,17 +230,22 @@ const AttendanceApi = {
         ...(config.params || {}),
       },
     });
+    responseCache.clear();
+    return res;
   },
 
   /**
    * PATCH /api/v1/dashboard/attendance/unmatched/{unmapped_id}
    * Update status or remarks of an unmatched attendance record (PENDING / IGNORED / SYNCED).
    */
-  updateUnmatched: (unmappedId, payload = {}, config = {}) =>
-    api.patch(`/dashboard/attendance/unmatched/${unmappedId}`, payload, {
-      timeout: 15000,
+  updateUnmatched: async (unmappedId, payload = {}, config = {}) => {
+    const res = await api.patch(`/dashboard/attendance/unmatched/${unmappedId}`, payload, {
+      timeout: 30000,
       ...config,
-    }),
+    });
+    responseCache.clear();
+    return res;
+  },
 };
 
 export default AttendanceApi;

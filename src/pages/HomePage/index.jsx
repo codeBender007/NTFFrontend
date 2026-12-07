@@ -23,6 +23,7 @@ export default function HomePage() {
       isLive: true,
       actionText: 'Open Dashboard',
       onClick: () => navigate('/dashboard'),
+      onPrefetch: () => import('@/features/dashboard/pages/Dashboard.jsx'),
     },
     {
       id: 'lms',
@@ -150,6 +151,8 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={m.onClick}
+                      onMouseEnter={m.onPrefetch}
+                      onFocus={m.onPrefetch}
                       className="w-full py-3 px-4 bg-[#0d254c] hover:bg-[#153466] active:scale-[0.99] text-white font-semibold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
                     >
                       <span>{m.actionText}</span>

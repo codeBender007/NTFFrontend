@@ -7,7 +7,7 @@ import { clearSession } from '@/features/auth/utils/authStorage.js'
 import { useSidebar } from '@/contexts/SidebarContext.jsx'
 import ntfLogo from '@/assets/images/NTF_logo_black.png'
 
-export default function Sidebar({
+function Sidebar({
   menu = dashboardMenu,
   activeTab,
   onTabChange,
@@ -218,3 +218,5 @@ export default function Sidebar({
     </>
   )
 }
+
+export default React.memo(Sidebar)

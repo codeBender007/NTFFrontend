@@ -35,12 +35,14 @@ import { DEFAULT_PAGE_SIZE, paginateRows } from '@/utils/paginationUtils.js'
 import {
   REQUIREMENT_MONTHS,
   extractRequirementError,
-  extractRequirementList,
   normalizeRequirementRecord,
+  normalizeRequirementRecords,
   normalizeRequirementYears,
   normalizeRequirementSummary,
   buildRequirementQueryParams,
-  buildRequirementPayload,
+  buildCreateRequirementPayload,
+  buildRequirementPatchPayload,
+  findMatchingRequirementRow,
   filterRequirementRows,
 } from '../utils/requirementUtils.js'
 
@@ -118,6 +120,8 @@ export default function Requirement() {
   // Add / Edit Requirement Modal state
   const [formModalOpen, setFormModalOpen] = useState(false)
   const [editingRow, setEditingRow] = useState(null)
+  const [matchedAddRow, setMatchedAddRow] = useState(null)
+  const [loadingAddMatch, setLoadingAddMatch] = useState(false)
   const [loadingEditDetail, setLoadingEditDetail] = useState(false)
   const [submittingModal, setSubmittingModal] = useState(false)
   const [modalForm, setModalForm] = useState(EMPTY_MODAL_FORM)
@@ -204,10 +208,7 @@ export default function Requirement() {
           return
         }
 
-        const rawItems = extractRequirementList(listResult.value)
-        const normalizedRows = rawItems
-          .map(normalizeRequirementRecord)
-          .filter(Boolean)
+        const normalizedRows = normalizeRequirementRecords(listResult.value)
         setRequirementRows(normalizedRows)
 
         if (summaryResult.status === 'fulfilled') {
@@ -546,6 +547,8 @@ export default function Requirement() {
   // Open Add Requirement Modal
   const openAddModal = () => {
     setEditingRow(null)
+    setMatchedAddRow(null)
+    setLoadingAddMatch(false)
     setModalError('')
     setLoadingEditDetail(false)
     setModalForm({
@@ -559,6 +562,8 @@ export default function Requirement() {
   const openEditModal = async (row) => {
     if (!row) return
     setEditingRow(row)
+    setMatchedAddRow(null)
+    setLoadingAddMatch(false)
     setModalError('')
     populateModalFromRow(row)
     setFormModalOpen(true)
@@ -584,7 +589,153 @@ export default function Requirement() {
     }
   }
 
-  // Create (POST) or Full Update (PUT) Requirement
+  const addCombinationKey = useMemo(() => {
+    if (
+      !formModalOpen ||
+      editingRow ||
+      !hasHierarchySelection(modalForm.department) ||
+      !hasHierarchySelection(modalForm.subDepartment) ||
+      !hasHierarchySelection(modalForm.line) ||
+      !hasHierarchySelection(modalForm.machine) ||
+      !hasHierarchySelection(modalForm.year)
+    ) {
+      return ''
+    }
+    return [
+      modalForm.year,
+      modalForm.plantId ?? modalForm.plant,
+      modalForm.departmentId ?? modalForm.department,
+      modalForm.subDepartmentId ?? modalForm.subDepartment,
+      modalForm.lineId ?? modalForm.line,
+      modalForm.machineId ?? modalForm.machine,
+    ]
+      .map((v) => String(v ?? '').trim().toLowerCase())
+      .join('|')
+  }, [
+    formModalOpen,
+    editingRow,
+    modalForm.year,
+    modalForm.plant,
+    modalForm.plantId,
+    modalForm.department,
+    modalForm.departmentId,
+    modalForm.subDepartment,
+    modalForm.subDepartmentId,
+    modalForm.line,
+    modalForm.lineId,
+    modalForm.machine,
+    modalForm.machineId,
+  ])
+
+  const localMatchedAddRow = useMemo(() => {
+    if (!addCombinationKey) return null
+    return findMatchingRequirementRow(requirementRows, modalForm)
+  }, [addCombinationKey, requirementRows, modalForm])
+
+  const activeMatchedAddRow = matchedAddRow || localMatchedAddRow
+  const effectiveExistingRow = editingRow || activeMatchedAddRow
+
+  // Look up existing requirement record for selected Add combination (even if table filters hide it)
+  useEffect(() => {
+    if (!addCombinationKey) {
+      Promise.resolve().then(() => {
+        setMatchedAddRow(null)
+        setLoadingAddMatch(false)
+      })
+      return undefined
+    }
+
+    const controller = new AbortController()
+    const criteriaSnapshot = {
+      plant: modalForm.plant,
+      plantId: modalForm.plantId,
+      department: modalForm.department,
+      departmentId: modalForm.departmentId,
+      subDepartment: modalForm.subDepartment,
+      subDepartmentId: modalForm.subDepartmentId,
+      line: modalForm.line,
+      lineId: modalForm.lineId,
+      machine: modalForm.machine,
+      machineId: modalForm.machineId,
+      year: modalForm.year,
+    }
+
+    const applyMatchedPrefill = (foundRow) => {
+      setMatchedAddRow(foundRow)
+      if (foundRow) {
+        setModalForm((prev) => {
+          const existingMonthVal = Number(foundRow[prev.month] ?? 0)
+          const shouldPrefillCount =
+            prev.requirementCount === '' && existingMonthVal > 0
+          return {
+            ...prev,
+            status: foundRow.status || prev.status || 'Active',
+            ...(shouldPrefillCount
+              ? { requirementCount: String(existingMonthVal) }
+              : {}),
+          }
+        })
+      }
+    }
+
+    const immediateLocal = findMatchingRequirementRow(
+      requirementRows,
+      criteriaSnapshot
+    )
+    if (immediateLocal) {
+      Promise.resolve().then(() => {
+        if (!controller.signal.aborted) {
+          applyMatchedPrefill(immediateLocal)
+          setLoadingAddMatch(false)
+        }
+      })
+      return () => controller.abort()
+    }
+
+    Promise.resolve().then(async () => {
+      if (controller.signal.aborted) return
+      setLoadingAddMatch(true)
+      try {
+        const lookupParams = buildRequirementQueryParams({
+          filters: {
+            plant: criteriaSnapshot.plantId ?? criteriaSnapshot.plant,
+            plantName: criteriaSnapshot.plant,
+            department:
+              criteriaSnapshot.departmentId ?? criteriaSnapshot.department,
+            departmentName: criteriaSnapshot.department,
+            subDepartment:
+              criteriaSnapshot.subDepartmentId ?? criteriaSnapshot.subDepartment,
+            subDepartmentName: criteriaSnapshot.subDepartment,
+            line: criteriaSnapshot.lineId ?? criteriaSnapshot.line,
+            lineName: criteriaSnapshot.line,
+            machine: criteriaSnapshot.machineId ?? criteriaSnapshot.machine,
+            machineName: criteriaSnapshot.machine,
+          },
+          yearFilter: criteriaSnapshot.year,
+        })
+        const res = await RequirementApi.getRequirements(lookupParams, {
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted) return
+        const rows = normalizeRequirementRecords(res)
+        const matched = findMatchingRequirementRow(rows, criteriaSnapshot)
+        applyMatchedPrefill(matched)
+      } catch {
+        if (!controller.signal.aborted) {
+          setMatchedAddRow(null)
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingAddMatch(false)
+        }
+      }
+    })
+
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addCombinationKey])
+
+  // Create (POST with existing-month merge) or Full Update (PUT) Requirement
   const handleModalSubmit = async (e) => {
     e.preventDefault()
     if (submittingModal) return
@@ -629,20 +780,89 @@ export default function Requirement() {
       return
     }
 
-    const payload = buildRequirementPayload(modalForm, editingRow)
     const monthLabel =
       REQUIREMENT_MONTHS.find((m) => m.key === modalForm.month)?.label ||
       modalForm.month
 
     setSubmittingModal(true)
     try {
+      let existingRecordForMerge = effectiveExistingRow
+
+      // Final server lookup before POST if no local/cached match was resolved yet
+      if (!editingRow && !existingRecordForMerge) {
+        try {
+          const lookupParams = buildRequirementQueryParams({
+            filters: {
+              plant: modalForm.plantId ?? modalForm.plant,
+              plantName: modalForm.plant,
+              department: modalForm.departmentId ?? modalForm.department,
+              departmentName: modalForm.department,
+              subDepartment:
+                modalForm.subDepartmentId ?? modalForm.subDepartment,
+              subDepartmentName: modalForm.subDepartment,
+              line: modalForm.lineId ?? modalForm.line,
+              lineName: modalForm.line,
+              machine: modalForm.machineId ?? modalForm.machine,
+              machineName: modalForm.machine,
+            },
+            yearFilter: modalForm.year,
+          })
+          const res = await RequirementApi.getRequirements(lookupParams)
+          const rows = normalizeRequirementRecords(res)
+          existingRecordForMerge = findMatchingRequirementRow(rows, modalForm)
+        } catch {
+          // Proceed cleanly if pre-submit check could not reach server
+        }
+      }
+
       if (editingRow?.id != null) {
-        await RequirementApi.updateRequirement(editingRow.id, payload)
+        const patchPayload = buildRequirementPatchPayload(modalForm, editingRow)
+        if (Object.keys(patchPayload).length === 0) {
+          setFormModalOpen(false)
+          setEditingRow(null)
+          showSuccess('No changes made.')
+          return
+        }
+
+        const existingMonthRowId = editingRow.monthRowIds?.[modalForm.month]
+        if (editingRow.isPerMonthGrouped && existingMonthRowId == null) {
+          // Editing an untouched month in a per-month backend: create only this single month entry
+          await RequirementApi.createRequirement(
+            buildCreateRequirementPayload(modalForm)
+          )
+        } else {
+          const targetId = existingMonthRowId ?? editingRow.id
+          await RequirementApi.patchRequirement(targetId, patchPayload)
+        }
         showSuccess(
           `Updated ${modalForm.machine} requirement for ${monthLabel} ${modalForm.year}.`
         )
+      } else if (existingRecordForMerge?.id != null) {
+        const existingMonthRowId =
+          existingRecordForMerge.monthRowIds?.[modalForm.month]
+        if (
+          existingRecordForMerge.isPerMonthGrouped &&
+          existingMonthRowId == null
+        ) {
+          await RequirementApi.createRequirement(
+            buildCreateRequirementPayload(modalForm)
+          )
+        } else {
+          const patchPayload = buildRequirementPatchPayload(
+            modalForm,
+            existingRecordForMerge
+          )
+          if (Object.keys(patchPayload).length > 0) {
+            const targetId = existingMonthRowId ?? existingRecordForMerge.id
+            await RequirementApi.patchRequirement(targetId, patchPayload)
+          }
+        }
+        showSuccess(
+          `Updated ${modalForm.machine} requirement (${Math.round(parsedCount)}) for ${monthLabel} ${modalForm.year} while preserving existing months.`
+        )
       } else {
-        await RequirementApi.createRequirement(payload)
+        const createPayload = buildCreateRequirementPayload(modalForm)
+        await RequirementApi.createRequirement(createPayload)
         showSuccess(
           `Saved ${modalForm.machine} requirement (${Math.round(parsedCount)}) for ${monthLabel} ${modalForm.year}.`
         )
@@ -650,6 +870,7 @@ export default function Requirement() {
 
       setFormModalOpen(false)
       setEditingRow(null)
+      setMatchedAddRow(null)
       await Promise.all([
         fetchRequirementsAndSummary(),
         fetchYears(),
@@ -715,9 +936,20 @@ export default function Requirement() {
     const opKey = `cell:${row.id}:${monthKey}`
     setPatchingKey(opKey)
     try {
-      await RequirementApi.patchRequirement(row.id, {
-        [monthKey]: rounded,
-      })
+      const existingMonthRowId = row.monthRowIds?.[monthKey]
+      if (row.isPerMonthGrouped && existingMonthRowId == null) {
+        await RequirementApi.createRequirement(
+          buildCreateRequirementPayload({
+            ...row,
+            month: monthKey,
+            requirementCount: rounded,
+          })
+        )
+      } else {
+        await RequirementApi.patchRequirement(existingMonthRowId ?? row.id, {
+          [monthKey]: rounded,
+        })
+      }
       const monthLabel =
         REQUIREMENT_MONTHS.find((m) => m.key === monthKey)?.label || monthKey
       showSuccess(
@@ -1402,6 +1634,33 @@ export default function Requirement() {
                 </div>
               )}
 
+              {!editingRow && loadingAddMatch && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-[11px] font-medium text-slate-600 flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0284c7]" />
+                  <span>Checking existing requirement counts for this machine...</span>
+                </div>
+              )}
+
+              {!editingRow && !loadingAddMatch && activeMatchedAddRow && (
+                <div className="rounded-lg border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-[11px] text-sky-900 space-y-1.5">
+                  <p className="font-semibold">
+                    Existing record loaded for {activeMatchedAddRow.machine || modalForm.machine} ({activeMatchedAddRow.year}) — saved monthly counts will be preserved.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {REQUIREMENT_MONTHS.filter(
+                      (m) => Number(activeMatchedAddRow[m.key]) > 0
+                    ).map((m) => (
+                      <span
+                        key={m.key}
+                        className="rounded bg-white border border-sky-200 px-1.5 py-0.5 text-[10px] font-bold text-[#0b295c]"
+                      >
+                        {m.label}: {activeMatchedAddRow[m.key]}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {/* 0. PLANT */}
                 <div className="sm:col-span-2">
@@ -1682,13 +1941,20 @@ export default function Requirement() {
                       value={modalForm.month}
                       onChange={(e) => {
                         const nextMonth = e.target.value
-                        setModalForm((prev) => ({
-                          ...prev,
-                          month: nextMonth,
-                          requirementCount: editingRow
-                            ? String(editingRow[nextMonth] ?? 0)
-                            : prev.requirementCount,
-                        }))
+                        setModalForm((prev) => {
+                          const existingVal = effectiveExistingRow
+                            ? Number(effectiveExistingRow[nextMonth] ?? 0)
+                            : null
+                          return {
+                            ...prev,
+                            month: nextMonth,
+                            requirementCount: editingRow
+                              ? String(editingRow[nextMonth] ?? 0)
+                              : existingVal !== null && existingVal > 0
+                                ? String(existingVal)
+                                : '',
+                          }
+                        })
                       }}
                       className={`${modalInputClass} appearance-none pr-9 cursor-pointer`}
                     >

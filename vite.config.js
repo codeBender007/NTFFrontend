@@ -73,14 +73,18 @@ export default defineConfig(({ mode }) => {
       },
     },
     optimizeDeps: {
+      entries: ["index.html", "src/features/**/pages/*.jsx"],
       include: [
         "react",
         "react-dom",
         "react-router-dom",
         "lucide-react",
         "axios",
+        "xlsx",
         "@mui/material",
         "@mui/icons-material",
+        "@emotion/react",
+        "@emotion/styled",
       ],
     },
     preview: {

@@ -76,7 +76,6 @@ const LMSAttrition = () => {
             </span>
           </div>
         </div>
-
       </div>
 
       <div className="overflow-x-auto custom-chart-scrollbar pb-2">

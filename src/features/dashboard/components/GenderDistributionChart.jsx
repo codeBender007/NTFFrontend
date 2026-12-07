@@ -1,42 +1,43 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo, useCallback } from 'react'
 import { Users } from 'lucide-react'
 import ScrollableChartFrame from './ScrollableChartFrame.jsx'
+import ChartStateBody from './ChartStateBody.jsx'
+import { computeNiceAxisScale } from '../utils/dashboardChartUtils.js'
 
-const DEFAULT_GENDER_DATA = [
-  { date: '01 May', female: 45, male: 30 },
-  { date: '02 May', female: 55, male: 46 },
-  { date: '03 May', female: 40, male: 24 },
-  { date: '04 May', female: 60, male: 50 },
-  { date: '05 May', female: 50, male: 40 },
-  { date: '06 May', female: 34, male: 20 },
-  { date: '07 May', female: 60, male: 45 },
-  { date: '08 May', female: 45, male: 30 },
-  { date: '09 May', female: 55, male: 46 },
-  { date: '10 May', female: 40, male: 24 },
-  { date: '11 May', female: 60, male: 50 },
-  { date: '12 May', female: 50, male: 40 },
+const SERIES = [
+  { key: 'female', label: 'Female', color: '#38bdf8' },
+  { key: 'male', label: 'Male', color: '#1d4ed8' },
 ]
 
-export default function GenderDistributionChart({ data, height = 230 }) {
+function GenderDistributionChart({
+  data,
+  breakdown,
+  loading = false,
+  error = '',
+  onRetry,
+  height = 230,
+}) {
   const [hovered, setHovered] = useState(null)
 
-  const chartData =
-    data === undefined || data === null
-      ? DEFAULT_GENDER_DATA
-      : Array.isArray(data)
-        ? data
-        : []
-
-  const series = [
-    { key: 'female', label: 'Female', color: '#38bdf8' },
-    { key: 'male', label: 'Male', color: '#1d4ed8' },
-  ]
+  const chartData = useMemo(() => (Array.isArray(data) ? data : []), [data])
+  const series = SERIES
+  const clearHover = useCallback(() => setHovered(null), [])
 
   const padding = { top: 32, right: 16, bottom: 34, left: 8 }
   const chartHeight = height - padding.top - padding.bottom
 
-  const maxY = 80
-  const yTicks = [80, 60, 40, 20, 0]
+  const { maxY, yTicks } = useMemo(() => {
+    let peakVal = 0
+    for (let i = 0; i < chartData.length; i += 1) {
+      const d = chartData[i]
+      const f = Number(d?.female) || 0
+      const m = Number(d?.male) || 0
+      if (f > peakVal) peakVal = f
+      if (m > peakVal) peakVal = m
+    }
+    return computeNiceAxisScale(peakVal, 10, 5)
+  }, [chartData])
+  const enableBarTransition = chartData.length <= 20
 
   const getY = (val) => padding.top + chartHeight - (val / maxY) * chartHeight
   const getBarHeight = (val) => (val / maxY) * chartHeight
@@ -48,7 +49,7 @@ export default function GenderDistributionChart({ data, height = 230 }) {
   return (
     <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4 flex flex-col justify-between transition-all hover:shadow-sm w-full">
       {/* Header */}
-      <div className="flex items-start justify-between pb-2.5 border-b border-slate-100">
+      <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
         <div className="flex items-center space-x-2.5">
           <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#0047AB] flex items-center justify-center shrink-0 border border-blue-100">
             <Users className="w-4 h-4 stroke-[2.2]" />
@@ -62,14 +63,37 @@ export default function GenderDistributionChart({ data, height = 230 }) {
             </p>
           </div>
         </div>
+        {breakdown && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-semibold text-slate-700">
+              Total: {breakdown.total}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 font-semibold text-sky-900">
+              <span className="w-2 h-2 rounded-full bg-[#38bdf8]" />
+              <span>
+                Female: {breakdown.female}
+                {breakdown.femalePct !== null ? ` (${breakdown.femalePct}%)` : ''}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-900">
+              <span className="w-2 h-2 rounded-full bg-[#1d4ed8]" />
+              <span>
+                Male: {breakdown.male}
+                {breakdown.malePct !== null ? ` (${breakdown.malePct}%)` : ''}
+              </span>
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Main Content */}
-      {chartData.length === 0 ? (
-        <div className="flex h-[180px] items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 my-2">
-          No gender distribution data available.
-        </div>
-      ) : (
+      <ChartStateBody
+        loading={loading}
+        error={error}
+        isEmpty={chartData.length === 0}
+        emptyMessage="No gender distribution data available."
+        onRetry={onRetry}
+      >
         <ScrollableChartFrame
           height={height}
           yAxisWidth={38}
@@ -78,7 +102,7 @@ export default function GenderDistributionChart({ data, height = 230 }) {
           pointCount={chartData.length}
           minPointWidth={minPointWidth}
           fallbackWidth={640}
-          onClearHover={() => setHovered(null)}
+          onClearHover={clearHover}
           tooltip={
             hovered !== null && chartData[hovered.idx]
               ? {
@@ -195,7 +219,7 @@ export default function GenderDistributionChart({ data, height = 230 }) {
                               fill={s.color}
                               rx="2.5"
                               opacity={hovered === null || isHovered ? 1 : 0.85}
-                              className="transition-opacity"
+                              className={enableBarTransition ? 'transition-opacity' : undefined}
                             />
                           </g>
                         )
@@ -229,8 +253,16 @@ export default function GenderDistributionChart({ data, height = 230 }) {
                       fillOpacity="0"
                       style={{ pointerEvents: 'all' }}
                       className="cursor-pointer"
-                      onMouseEnter={() => setHovered({ idx: groupIdx, centerX: groupCenterX })}
-                      onMouseMove={() => setHovered({ idx: groupIdx, centerX: groupCenterX })}
+                      onMouseEnter={() =>
+                        setHovered((prev) =>
+                          prev?.idx === groupIdx ? prev : { idx: groupIdx, centerX: groupCenterX }
+                        )
+                      }
+                      onMouseMove={() =>
+                        setHovered((prev) =>
+                          prev?.idx === groupIdx ? prev : { idx: groupIdx, centerX: groupCenterX }
+                        )
+                      }
                     />
                   )
                 })}
@@ -238,7 +270,7 @@ export default function GenderDistributionChart({ data, height = 230 }) {
             )
           }}
         </ScrollableChartFrame>
-      )}
+      </ChartStateBody>
 
       {/* Legend */}
       <div className="flex items-center justify-center space-x-6 pt-2.5 border-t border-slate-100/90">
@@ -258,3 +290,5 @@ export default function GenderDistributionChart({ data, height = 230 }) {
     </div>
   )
 }
+
+export default React.memo(GenderDistributionChart)

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo, useCallback } from 'react'
 import { Lightbulb } from 'lucide-react'
 import ScrollableChartFrame from './ScrollableChartFrame.jsx'
 
@@ -21,27 +21,35 @@ const DEFAULT_DOJO_DATA = [
   { date: '16 May', planned: 72, deployed: 55, optimal: 46 },
 ]
 
-export default function DojoManpowerChart({ data, height = 230 }) {
+const DOJO_SERIES = [
+  { key: 'planned', label: 'Planned', color: '#38bdf8', fillColor: '#38bdf8', opacity: 0.35 },
+  { key: 'deployed', label: 'Deployed', color: '#1d4ed8', fillColor: '#1d4ed8', opacity: 0.25 },
+  { key: 'optimal', label: 'Optimal', color: '#0b295c', fillColor: '#0b295c', opacity: 0.2 },
+]
+
+const DOJO_PADDING = { top: 32, right: 24, bottom: 34, left: 24 }
+const DOJO_Y_TICKS = [100, 80, 60, 40, 20, 0]
+
+function DojoManpowerChart({ data, height = 230 }) {
   const [hovered, setHovered] = useState(null)
+  const clearHover = useCallback(() => setHovered(null), [])
 
-  const chartData =
-    data === undefined || data === null
-      ? DEFAULT_DOJO_DATA
-      : Array.isArray(data)
-        ? data
-        : []
+  const chartData = useMemo(
+    () =>
+      data === undefined || data === null
+        ? DEFAULT_DOJO_DATA
+        : Array.isArray(data)
+          ? data
+          : [],
+    [data]
+  )
 
-  const series = [
-    { key: 'planned', label: 'Planned', color: '#38bdf8', fillColor: '#38bdf8', opacity: 0.35 },
-    { key: 'deployed', label: 'Deployed', color: '#1d4ed8', fillColor: '#1d4ed8', opacity: 0.25 },
-    { key: 'optimal', label: 'Optimal', color: '#0b295c', fillColor: '#0b295c', opacity: 0.2 },
-  ]
-
-  const padding = { top: 32, right: 24, bottom: 34, left: 24 }
+  const series = DOJO_SERIES
+  const padding = DOJO_PADDING
   const chartHeight = height - padding.top - padding.bottom
 
   const maxY = 100
-  const yTicks = [100, 80, 60, 40, 20, 0]
+  const yTicks = DOJO_Y_TICKS
 
   const getY = (val) => padding.top + chartHeight - (val / maxY) * chartHeight
   const minPointWidth = 70
@@ -79,7 +87,7 @@ export default function DojoManpowerChart({ data, height = 230 }) {
           pointCount={chartData.length}
           minPointWidth={minPointWidth}
           fallbackWidth={460}
-          onClearHover={() => setHovered(null)}
+          onClearHover={clearHover}
           tooltip={
             hovered !== null && chartData[hovered.idx]
               ? {
@@ -286,8 +294,12 @@ export default function DojoManpowerChart({ data, height = 230 }) {
                       fillOpacity="0"
                       style={{ pointerEvents: 'all' }}
                       className="cursor-pointer"
-                      onMouseEnter={() => setHovered({ idx: i, centerX: cx })}
-                      onMouseMove={() => setHovered({ idx: i, centerX: cx })}
+                      onMouseEnter={() =>
+                        setHovered((prev) => (prev?.idx === i ? prev : { idx: i, centerX: cx }))
+                      }
+                      onMouseMove={() =>
+                        setHovered((prev) => (prev?.idx === i ? prev : { idx: i, centerX: cx }))
+                      }
                     />
                   )
                 })}
@@ -315,3 +327,5 @@ export default function DojoManpowerChart({ data, height = 230 }) {
     </div>
   )
 }
+
+export default React.memo(DojoManpowerChart)

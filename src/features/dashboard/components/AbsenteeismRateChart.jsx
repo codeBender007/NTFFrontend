@@ -1,57 +1,34 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo, useCallback } from 'react'
 import { CalendarCheck } from 'lucide-react'
 import ScrollableChartFrame from './ScrollableChartFrame.jsx'
+import ChartStateBody from './ChartStateBody.jsx'
+import { computeNiceAxisScale } from '../utils/dashboardChartUtils.js'
 
-const DEFAULT_ABSENTEEISM_DATA = [
-  { date: '01 May', value: 45 },
-  { date: '02 May', value: 55 },
-  { date: '03 May', value: 40 },
-  { date: '04 May', value: 60 },
-  { date: '05 May', value: 50 },
-  { date: '06 May', value: 34 },
-  { date: '07 May', value: 60 },
-  { date: '08 May', value: 45 },
-]
-
-export default function AbsenteeismRateChart({ data, height = 230 }) {
+function AbsenteeismRateChart({
+  data,
+  summary,
+  loading = false,
+  error = '',
+  onRetry,
+  height = 230,
+}) {
   const [hovered, setHovered] = useState(null)
 
-  const chartData =
-    data === undefined || data === null
-      ? DEFAULT_ABSENTEEISM_DATA
-      : Array.isArray(data)
-        ? data
-        : []
+  const chartData = useMemo(() => (Array.isArray(data) ? data : []), [data])
+  const clearHover = useCallback(() => setHovered(null), [])
 
   const padding = { top: 32, right: 16, bottom: 34, left: 8 }
   const chartHeight = height - padding.top - padding.bottom
 
-  const peakValue = Math.max(0, ...chartData.map((d) => Number(d?.value) || 0))
-  const maxY =
-    peakValue === 0
-      ? 10
-      : peakValue <= 10
-        ? 10
-        : peakValue <= 20
-          ? 20
-          : peakValue <= 40
-            ? 40
-            : peakValue <= 80
-              ? 80
-              : 100
-  const yTicks =
-    maxY === 80
-      ? [80, 60, 40, 20, 0]
-      : maxY === 100
-        ? [100, 80, 60, 40, 20, 0]
-        : [
-            maxY,
-            Math.round((maxY * 4) / 5),
-            Math.round((maxY * 3) / 5),
-            Math.round((maxY * 2) / 5),
-            Math.round(maxY / 5),
-            0,
-          ]
+  const { maxY, yTicks } = useMemo(() => {
+    let peakValue = 0
+    for (let i = 0; i < chartData.length; i += 1) {
+      const v = Number(chartData[i]?.value) || 0
+      if (v > peakValue) peakValue = v
+    }
+    return computeNiceAxisScale(peakValue, 10, 5)
+  }, [chartData])
+  const enableBarTransition = chartData.length <= 20
 
   const getY = (val) => padding.top + chartHeight - (val / maxY) * chartHeight
   const getBarHeight = (val) => (val / maxY) * chartHeight
@@ -62,7 +39,7 @@ export default function AbsenteeismRateChart({ data, height = 230 }) {
   return (
     <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4 flex flex-col justify-between transition-all hover:shadow-sm">
       {/* Header */}
-      <div className="flex items-start justify-between pb-2.5 border-b border-slate-100">
+      <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
         <div className="flex items-center space-x-2.5">
           <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#0047AB] flex items-center justify-center shrink-0 border border-blue-100">
             <CalendarCheck className="w-4 h-4 stroke-[2.2]" />
@@ -76,14 +53,34 @@ export default function AbsenteeismRateChart({ data, height = 230 }) {
             </p>
           </div>
         </div>
+        {summary && (summary.absentCount !== null || summary.absentPercentage !== null) && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 font-semibold text-sky-900">
+              <span>Today:</span>
+              {summary.absentCount !== null && (
+                <span>{summary.absentCount} absent</span>
+              )}
+              {summary.absentPercentage !== null && (
+                <span className="text-sky-700">({summary.absentPercentage}%)</span>
+              )}
+            </span>
+            {summary.activeUsers !== null && (
+              <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-600">
+                {summary.activeUsers} active
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Main Content */}
-      {chartData.length === 0 ? (
-        <div className="flex h-[180px] items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 my-2">
-          No matched absenteeism data available for selected filters.
-        </div>
-      ) : (
+      <ChartStateBody
+        loading={loading}
+        error={error}
+        isEmpty={chartData.length === 0}
+        emptyMessage="No matched absenteeism data available for selected filters."
+        onRetry={onRetry}
+      >
         <ScrollableChartFrame
           height={height}
           yAxisWidth={38}
@@ -92,7 +89,7 @@ export default function AbsenteeismRateChart({ data, height = 230 }) {
           pointCount={chartData.length}
           minPointWidth={minPointWidth}
           fallbackWidth={460}
-          onClearHover={() => setHovered(null)}
+          onClearHover={clearHover}
           tooltip={
             hovered !== null && chartData[hovered.idx]
               ? {
@@ -114,6 +111,15 @@ export default function AbsenteeismRateChart({ data, height = 230 }) {
                           {chartData[hovered.idx].value}
                         </span>
                       </div>
+                      {chartData[hovered.idx].percentage !== null &&
+                        chartData[hovered.idx].percentage !== undefined && (
+                          <div className="flex items-center justify-between space-x-3 text-xs py-0.5">
+                            <span className="text-slate-300 font-medium">Absent %:</span>
+                            <span className="font-bold text-sky-300 text-xs">
+                              {chartData[hovered.idx].percentage}%
+                            </span>
+                          </div>
+                        )}
                     </>
                   ),
                 }
@@ -191,7 +197,7 @@ export default function AbsenteeismRateChart({ data, height = 230 }) {
                         fill={isHovered ? '#0369a1' : 'url(#absenteeismBarGrad)'}
                         rx="4.5"
                         opacity={hovered === null || isHovered ? 1 : 0.82}
-                        className="transition-all"
+                        className={enableBarTransition ? 'transition-all' : undefined}
                       />
 
                       <text
@@ -233,8 +239,12 @@ export default function AbsenteeismRateChart({ data, height = 230 }) {
                       fillOpacity="0"
                       style={{ pointerEvents: 'all' }}
                       className="cursor-pointer"
-                      onMouseEnter={() => setHovered({ idx: i, centerX })}
-                      onMouseMove={() => setHovered({ idx: i, centerX })}
+                      onMouseEnter={() =>
+                        setHovered((prev) => (prev?.idx === i ? prev : { idx: i, centerX }))
+                      }
+                      onMouseMove={() =>
+                        setHovered((prev) => (prev?.idx === i ? prev : { idx: i, centerX }))
+                      }
                     />
                   )
                 })}
@@ -242,7 +252,7 @@ export default function AbsenteeismRateChart({ data, height = 230 }) {
             )
           }}
         </ScrollableChartFrame>
-      )}
+      </ChartStateBody>
 
       {/* Legend */}
       <div className="flex items-center justify-center space-x-2 pt-2.5 border-t border-slate-100/90">
@@ -254,3 +264,5 @@ export default function AbsenteeismRateChart({ data, height = 230 }) {
     </div>
   )
 }
+
+export default React.memo(AbsenteeismRateChart)
