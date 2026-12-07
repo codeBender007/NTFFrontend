@@ -149,19 +149,12 @@ export const buildDashboardChartQueryParams = (
 
   if (startDate) {
     params.from_date = startDate;
-    params.fromDate = startDate;
-    params.start_date = startDate;
-    params.startDate = startDate;
   }
   if (endDate) {
     params.to_date = endDate;
-    params.toDate = endDate;
-    params.end_date = endDate;
-    params.endDate = endDate;
   }
   if (singleDate && !startDate && !endDate) {
     params.date = singleDate;
-    params.attendance_date = singleDate;
   }
 
   if (filters.year && isNumericId(filters.year)) {
@@ -869,34 +862,23 @@ export const normalizeDailyAbsenteeismData = (
 };
 
 /**
- * Normalizes raw skill level labels (e.g. "0", "L0", "L 1", "1", "Level 4")
- * into canonical "L 0".."L 4" format.
+ * Preserves the backend skill level label as-is (collapsing internal whitespace)
+ * so distinct entries like "L 1" and "1" remain separate.
  */
 export const normalizeSkillLevelLabel = (rawLevel) => {
   const str = String(rawLevel ?? "").trim();
   if (!str) return "Unknown";
-  const match = str.match(/^(?:level\s*|l[\s_-]*)?(\d+)$/i);
-  if (match) {
-    return `L ${Number(match[1])}`;
-  }
   return str.replace(/\s+/g, " ");
 };
 
-const getSkillLevelSortRank = (label) => {
-  const match = String(label || "").match(/^L\s+(\d+)$/i);
-  return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
-};
-
 /**
- * Normalizes, merges duplicate skill levels (summing actual & present),
- * recalculates percentage, and sorts in canonical L 0..L 4 order.
+ * Normalizes individual skill level entries from the API without merging
+ * distinct labels (e.g. "L 1" vs "1"), preserving API order and values.
  */
 export const mergeAndSortSkillLevelData = (points = []) => {
   if (!Array.isArray(points) || points.length === 0) return [];
 
-  const merged = new Map();
-
-  points.forEach((d) => {
+  return points.map((d) => {
     const level = normalizeSkillLevelLabel(
       d?.level ??
       d?.skillLevel ??
@@ -928,46 +910,15 @@ export const mergeAndSortSkillLevelData = (points = []) => {
       0
     );
     const pct = toNumberOrNull(d?.percentage ?? d?.presentPercentage ?? d?.rate);
-
-    const existing = merged.get(level);
-    if (!existing) {
-      merged.set(level, {
-        level,
-        actual,
-        present,
-        percentages: pct !== null ? [pct] : [],
-      });
-      return;
-    }
-
-    existing.actual += actual;
-    existing.present += present;
-    if (pct !== null) {
-      existing.percentages.push(pct);
-    }
-  });
-
-  return Array.from(merged.values())
-    .map(({ level, actual, present, percentages }) => {
-      const percentage =
-        actual > 0
+    const percentage =
+      pct !== null
+        ? pct
+        : actual > 0
           ? Math.round((present / actual) * 1000) / 10
-          : percentages.length > 0
-            ? Math.round(
-              (percentages.reduce((sum, p) => sum + p, 0) /
-                percentages.length) *
-              10
-            ) / 10
-            : 0;
+          : 0;
 
-      return { level, actual, present, percentage };
-    })
-    .sort((a, b) => {
-      const rankA = getSkillLevelSortRank(a.level);
-      const rankB = getSkillLevelSortRank(b.level);
-      if (rankA !== rankB) return rankA - rankB;
-      return a.level.localeCompare(b.level);
-    });
+    return { level, actual, present, percentage };
+  });
 };
 
 /**

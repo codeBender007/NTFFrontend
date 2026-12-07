@@ -10,7 +10,7 @@ const NO_CACHE_HEADERS = {
 const CHART_CACHE_TTL_MS = 60_000; // 1 min fresh
 const CHART_STALE_TTL_MS = 300_000; // 5 min stale-while-revalidate window
 const MAX_CHART_CACHE_ENTRIES = 60;
-const SESSION_CACHE_PREFIX = "ntf_dash_charts_v1:";
+const SESSION_CACHE_PREFIX = "ntf_dash_charts_v2:";
 const MAX_SESSION_CACHE_ENTRIES = 18;
 const chartResponseCache = new Map();
 const normalizedChartCache = new Map();
@@ -162,7 +162,9 @@ const cachedChartGet = async (endpoint, params = {}, config = {}) => {
       return response;
     })
     .finally(() => {
-      inFlightRequests.delete(cacheKey);
+      if (inFlightRequests.get(cacheKey) === requestPromise) {
+        inFlightRequests.delete(cacheKey);
+      }
     });
 
   inFlightRequests.set(cacheKey, requestPromise);

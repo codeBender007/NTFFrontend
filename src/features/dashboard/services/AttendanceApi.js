@@ -1,4 +1,5 @@
 import api from "../../../api/axios.js";
+import { getToken } from "../../auth/utils/authStorage.js";
 
 const NO_CACHE_HEADERS = {
   "Cache-Control": "no-cache, no-store, must-revalidate",
@@ -6,9 +7,66 @@ const NO_CACHE_HEADERS = {
   Expires: "0",
 };
 
-const RESPONSE_CACHE_TTL_MS = 30000;
+const RESPONSE_CACHE_TTL_MS = 60_000;
+const RESPONSE_STALE_TTL_MS = 300_000;
 const MAX_CACHE_ENTRIES = 40;
+const SESSION_CACHE_PREFIX = "ntf_att_cache_v1:";
+const MAX_SESSION_ENTRIES = 16;
 const responseCache = new Map();
+const inFlightRequests = new Map();
+
+const getSessionCacheKey = () => {
+  try {
+    const token = getToken() || "anon";
+    return `${SESSION_CACHE_PREFIX}${String(token).slice(-12)}`;
+  } catch {
+    return `${SESSION_CACHE_PREFIX}anon`;
+  }
+};
+
+const hydrateFromSession = () => {
+  if (typeof window === "undefined" || !window.sessionStorage) return;
+  try {
+    const raw = window.sessionStorage.getItem(getSessionCacheKey());
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return;
+    const now = Date.now();
+    Object.entries(parsed).forEach(([key, entry]) => {
+      if (
+        entry &&
+        typeof entry.ts === "number" &&
+        now - entry.ts < RESPONSE_STALE_TTL_MS &&
+        !responseCache.has(key)
+      ) {
+        responseCache.set(key, entry);
+      }
+    });
+  } catch {
+    // Ignore storage/JSON errors
+  }
+};
+
+const persistToSession = () => {
+  if (typeof window === "undefined" || !window.sessionStorage) return;
+  try {
+    const now = Date.now();
+    const entries = [];
+    responseCache.forEach((entry, key) => {
+      if (entry && now - entry.ts < RESPONSE_STALE_TTL_MS) {
+        entries.push([key, entry]);
+      }
+    });
+    window.sessionStorage.setItem(
+      getSessionCacheKey(),
+      JSON.stringify(Object.fromEntries(entries.slice(-MAX_SESSION_ENTRIES)))
+    );
+  } catch {
+    // Ignore quota/storage errors
+  }
+};
+
+hydrateFromSession();
 
 const stableParamsKey = (endpoint, params = {}) => {
   const sorted = Object.keys(params || {})
@@ -22,29 +80,111 @@ const stableParamsKey = (endpoint, params = {}) => {
   return `${endpoint}:${JSON.stringify(sorted)}`;
 };
 
+const raceWithSignal = (promise, signal) => {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    const abortErr = new Error("Aborted");
+    abortErr.name = "AbortError";
+    abortErr.code = "ERR_CANCELED";
+    return Promise.reject(abortErr);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      const abortErr = new Error("Aborted");
+      abortErr.name = "AbortError";
+      abortErr.code = "ERR_CANCELED";
+      reject(abortErr);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+};
+
 const cachedGet = async (endpoint, params, config, fetcher) => {
   const forceRefresh = config?.forceRefresh === true;
+  const signal = config?.signal;
   const cacheKey = stableParamsKey(endpoint, params);
 
   if (!forceRefresh) {
     const cached = responseCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < RESPONSE_CACHE_TTL_MS) {
-      return cached.value;
+      return raceWithSignal(Promise.resolve(cached.value), signal);
+    }
+
+    const inFlight = inFlightRequests.get(cacheKey);
+    if (inFlight) {
+      return raceWithSignal(inFlight, signal);
     }
   }
 
-  const response = await fetcher();
-  if (responseCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = responseCache.keys().next().value;
-    if (oldestKey !== undefined) responseCache.delete(oldestKey);
-  }
-  responseCache.set(cacheKey, { ts: Date.now(), value: response });
-  return response;
+  const requestPromise = fetcher()
+    .then((response) => {
+      const compactResponse = {
+        data: response?.data,
+        status: response?.status,
+        headers: response?.headers || {},
+      };
+      if (responseCache.has(cacheKey)) {
+        responseCache.delete(cacheKey);
+      } else if (responseCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = responseCache.keys().next().value;
+        if (oldestKey !== undefined) responseCache.delete(oldestKey);
+      }
+      responseCache.set(cacheKey, { ts: Date.now(), value: compactResponse });
+      persistToSession();
+      return compactResponse;
+    })
+    .finally(() => {
+      if (inFlightRequests.get(cacheKey) === requestPromise) {
+        inFlightRequests.delete(cacheKey);
+      }
+    });
+
+  inFlightRequests.set(cacheKey, requestPromise);
+  return raceWithSignal(requestPromise, signal);
 };
 
 const AttendanceApi = {
   clearCache: () => {
     responseCache.clear();
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      try {
+        window.sessionStorage.removeItem(getSessionCacheKey());
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  },
+
+  /**
+   * Synchronously reads a cached entry (within SWR window) if available.
+   */
+  getCachedResponse: (endpoint, params = {}) => {
+    const cacheKey = stableParamsKey(endpoint, params);
+    let cached = responseCache.get(cacheKey);
+    if (!cached) {
+      hydrateFromSession();
+      cached = responseCache.get(cacheKey);
+    }
+    if (!cached) return null;
+    const age = Date.now() - cached.ts;
+    if (age >= RESPONSE_STALE_TTL_MS) {
+      responseCache.delete(cacheKey);
+      return null;
+    }
+    return {
+      value: cached.value,
+      isStale: age >= RESPONSE_CACHE_TTL_MS,
+    };
   },
 
   /**
@@ -60,7 +200,7 @@ const AttendanceApi = {
       onUploadProgress,
       ...config,
     });
-    responseCache.clear();
+    AttendanceApi.clearCache();
     return res;
   },
 
@@ -199,19 +339,23 @@ const AttendanceApi = {
    * GET /api/v1/dashboard/attendance/unmatched
    * List logged unmatched employee paycode records from UnmappedAttendanceEmployees.
    */
-  getUnmatched: (params = {}, config = {}) =>
-    api.get("/dashboard/attendance/unmatched", {
-      timeout: 30000,
-      ...config,
-      headers: {
-        ...NO_CACHE_HEADERS,
-        ...(config.headers || {}),
-      },
-      params: {
-        limit: 500,
-        ...params,
-      },
-    }),
+  getUnmatched: (params = {}, config = {}) => {
+    const resolvedParams = {
+      limit: 25,
+      ...params,
+    };
+    return cachedGet("/dashboard/attendance/unmatched", resolvedParams, config, () =>
+      api.get("/dashboard/attendance/unmatched", {
+        timeout: 30000,
+        ...config,
+        headers: {
+          ...NO_CACHE_HEADERS,
+          ...(config.headers || {}),
+        },
+        params: resolvedParams,
+      })
+    );
+  },
 
   /**
    * POST /api/v1/dashboard/attendance/unmatched/sync
@@ -230,7 +374,7 @@ const AttendanceApi = {
         ...(config.params || {}),
       },
     });
-    responseCache.clear();
+    AttendanceApi.clearCache();
     return res;
   },
 
@@ -243,7 +387,7 @@ const AttendanceApi = {
       timeout: 30000,
       ...config,
     });
-    responseCache.clear();
+    AttendanceApi.clearCache();
     return res;
   },
 };

@@ -25,7 +25,7 @@ import AttendanceTableRow, { AttendanceTableSkeleton } from '../components/Atten
 import { useSidebar } from '@/contexts/SidebarContext.jsx'
 import { useToast } from '@/hooks/useToast.js'
 import { validateExcelFile, exportRowsToExcel } from '@/utils/excelUtils'
-import { DEFAULT_PAGE_SIZE, paginateRows } from '@/utils/paginationUtils'
+import { paginateRows } from '@/utils/paginationUtils'
 import UserApi from '@/features/lms/services/UserApi'
 import AttendanceApi from '../services/AttendanceApi'
 import {
@@ -47,6 +47,7 @@ import {
 } from '../utils/attendanceUtils'
 
 const ATTENDANCE_PAGE_SIZE = 25
+const UNMATCHED_PAGE_SIZE = 25
 
 const INITIAL_FILTERS = {
   plant: '',
@@ -138,6 +139,7 @@ export default function Attendance() {
   const [isUnmatchedExpanded, setIsUnmatchedExpanded] = useState(true)
 
   const [loadingAttendance, setLoadingAttendance] = useState(true)
+  const [periodsInitialized, setPeriodsInitialized] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [syncingUnmatched, setSyncingUnmatched] = useState(false)
   const [updatingUnmatchedId, setUpdatingUnmatchedId] = useState(null)
@@ -150,6 +152,7 @@ export default function Attendance() {
   const unmatchedSeqRef = useRef(0)
   const summarySeqRef = useRef(0)
   const periodsRef = useRef(periods)
+  const hasUserSelectedPeriodRef = useRef(false)
   const skipEffectKeyRef = useRef(null)
   const showErrorRef = useRef(showError)
 
@@ -171,12 +174,14 @@ export default function Attendance() {
   const handleFilterChange = useCallback((key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }))
     if (key === 'fromDate' || key === 'toDate' || key === 'startDate' || key === 'endDate' || key === 'date') {
+      hasUserSelectedPeriodRef.current = true
       setSelectedPeriodId('')
     }
     setCurrentPage(1)
   }, [])
 
   const handlePeriodChange = (periodIdValue) => {
+    hasUserSelectedPeriodRef.current = true
     setSelectedPeriodId(periodIdValue)
     setCurrentPage(1)
     if (!periodIdValue) {
@@ -206,6 +211,7 @@ export default function Attendance() {
   }
 
   const handleResetFilters = useCallback(() => {
+    hasUserSelectedPeriodRef.current = true
     setFilters(INITIAL_FILTERS)
     setSelectedPeriodId('')
     setSearchQuery('')
@@ -262,29 +268,59 @@ export default function Attendance() {
     try {
       const periodsRes = await AttendanceApi.getPeriods({}, { forceRefresh })
       const rawPeriods = extractArrayFromPayload(periodsRes, ['periods'])
-      setPeriods(rawPeriods.map((p, idx) => normalizePeriodRecord(p, idx)))
+      const normalizedPeriods = rawPeriods.map((p, idx) => normalizePeriodRecord(p, idx))
+      setPeriods(normalizedPeriods)
+
+      if (!hasUserSelectedPeriodRef.current && normalizedPeriods.length > 0) {
+        const latest = normalizedPeriods[0]
+        if (latest && (latest.fromDate || latest.toDate)) {
+          hasUserSelectedPeriodRef.current = true
+          setSelectedPeriodId(String(latest.id))
+          setFilters((prev) => {
+            if (prev.fromDate || prev.toDate || prev.startDate || prev.endDate || prev.date) {
+              return prev
+            }
+            return {
+              ...prev,
+              date: '',
+              fromDate: latest.fromDate || '',
+              startDate: latest.fromDate || '',
+              toDate: latest.toDate || '',
+              endDate: latest.toDate || '',
+            }
+          })
+        }
+      }
     } catch (err) {
       console.warn('Attendance periods API error:', err)
+    } finally {
+      setPeriodsInitialized(true)
     }
   }, [])
 
   const fetchUnmatchedList = useCallback(
     async ({
       unmatchedStatusOverride = undefined,
+      unmatchedPageOverride = undefined,
       silentErrors = true,
+      forceRefresh = false,
     } = {}) => {
       const seq = ++unmatchedSeqRef.current
       const activeUnmatchedStatus =
         unmatchedStatusOverride !== undefined ? unmatchedStatusOverride : unmatchedStatusFilter
+      const activeUnmatchedPage =
+        unmatchedPageOverride !== undefined ? unmatchedPageOverride : unmatchedPage
 
       const unmatchedParams = {
+        skip: Math.max(0, (activeUnmatchedPage - 1) * UNMATCHED_PAGE_SIZE),
+        limit: UNMATCHED_PAGE_SIZE,
         ...(activeUnmatchedStatus && activeUnmatchedStatus !== 'ALL'
           ? { status: activeUnmatchedStatus }
           : {}),
       }
 
       try {
-        const unmatchedRes = await AttendanceApi.getUnmatched(unmatchedParams)
+        const unmatchedRes = await AttendanceApi.getUnmatched(unmatchedParams, { forceRefresh })
         if (seq !== unmatchedSeqRef.current) return
 
         const rawUnmatched = extractArrayFromPayload(unmatchedRes, [
@@ -318,7 +354,7 @@ export default function Attendance() {
         }
       }
     },
-    [unmatchedStatusFilter]
+    [unmatchedStatusFilter, unmatchedPage]
   )
 
   const fetchSummaryKpis = useCallback(
@@ -474,7 +510,7 @@ export default function Attendance() {
           forceRefresh,
         }),
         fetchPeriodsList({ forceRefresh }),
-        fetchUnmatchedList({ unmatchedStatusOverride, silentErrors }),
+        fetchUnmatchedList({ unmatchedStatusOverride, silentErrors, forceRefresh }),
       ])
     },
     [
@@ -503,8 +539,9 @@ export default function Attendance() {
     return () => clearTimeout(timer)
   }, [fetchUnmatchedList])
 
-  // Fetch Summary KPIs only when filters or selected period change
+  // Fetch Summary KPIs only after initial periods check, when filters or selected period change
   useEffect(() => {
+    if (!periodsInitialized) return undefined
     const currentKey = JSON.stringify({ filters, selectedPeriodId })
     if (skipEffectKeyRef.current === currentKey) {
       return undefined
@@ -513,10 +550,11 @@ export default function Attendance() {
       fetchSummaryKpis()
     }, 0)
     return () => clearTimeout(timer)
-  }, [filters, selectedPeriodId, fetchSummaryKpis])
+  }, [periodsInitialized, filters, selectedPeriodId, fetchSummaryKpis])
 
-  // Fetch Paginated Attendance Table rows when filters, period, page, or debounced search change
+  // Fetch Paginated Attendance Table rows after initial periods check
   useEffect(() => {
+    if (!periodsInitialized) return undefined
     const currentKey = JSON.stringify({ filters, selectedPeriodId })
     if (skipEffectKeyRef.current === currentKey) {
       skipEffectKeyRef.current = null
@@ -528,7 +566,7 @@ export default function Attendance() {
       fetchAttendancePage()
     }, 0)
     return () => clearTimeout(timer)
-  }, [filters, selectedPeriodId, fetchAttendancePage])
+  }, [periodsInitialized, filters, selectedPeriodId, fetchAttendancePage])
 
   // Re-sync unmatched records when Users table updates in this session
   useEffect(() => {
@@ -642,6 +680,7 @@ export default function Attendance() {
           toDate: uploadedToDate,
         })
       )
+      hasUserSelectedPeriodRef.current = true
       setFilters(nextFilters)
       setSelectedPeriodId(nextPeriodId)
       setUploadedFileName(file.name)
@@ -829,7 +868,24 @@ export default function Attendance() {
     if (exportingUnmatched || unmatchedRecords.length === 0) return
     setExportingUnmatched(true)
     try {
-      const exportRows = buildUnmatchedExportRows(unmatchedRecords)
+      let recordsToExport = unmatchedRecords
+      if (unmatchedMeta.total > unmatchedRecords.length) {
+        const fullRes = await AttendanceApi.getUnmatched(
+          {
+            skip: 0,
+            limit: 1000,
+            ...(unmatchedStatusFilter && unmatchedStatusFilter !== 'ALL'
+              ? { status: unmatchedStatusFilter }
+              : {}),
+          },
+          { forceRefresh: true }
+        )
+        const rawFull = extractArrayFromPayload(fullRes, ['unmatched', 'unmapped', 'records'])
+        if (rawFull.length > 0) {
+          recordsToExport = rawFull.map((u, idx) => normalizeUnmatchedRecord(u, idx))
+        }
+      }
+      const exportRows = buildUnmatchedExportRows(recordsToExport)
       const result = await exportRowsToExcel({
         rows: exportRows,
         sheetName: 'Unmatched Employees',
@@ -911,21 +967,45 @@ export default function Attendance() {
     [unmatchedRecords]
   )
 
+  const isUnmatchedServerPaginated =
+    unmatchedMeta.total > unmatchedRecords.length || unmatchedPage > 1
+
   const {
     totalPages: unmatchedTotalPages,
     safeCurrentPage: safeUnmatchedPage,
     startIndex: unmatchedStartIndex,
     endIndex: unmatchedEndIndex,
     paginatedRows: paginatedUnmatchedRows,
-  } = useMemo(
-    () => paginateRows(unmatchedRecords, unmatchedPage, DEFAULT_PAGE_SIZE),
-    [unmatchedRecords, unmatchedPage]
-  )
+  } = useMemo(() => {
+    if (isUnmatchedServerPaginated) {
+      const totalItems = Math.max(unmatchedMeta.total, unmatchedRecords.length)
+      const pages = Math.max(1, Math.ceil(totalItems / UNMATCHED_PAGE_SIZE))
+      const safePage = Math.min(Math.max(1, unmatchedPage), pages)
+      const start = (safePage - 1) * UNMATCHED_PAGE_SIZE
+      const end = Math.min(start + unmatchedRecords.length, totalItems)
+      return {
+        totalPages: pages,
+        safeCurrentPage: safePage,
+        startIndex: start,
+        endIndex: end,
+        paginatedRows: unmatchedRecords,
+      }
+    }
+    return paginateRows(unmatchedRecords, unmatchedPage, UNMATCHED_PAGE_SIZE)
+  }, [isUnmatchedServerPaginated, unmatchedMeta.total, unmatchedRecords, unmatchedPage])
+
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarOpen((prev) => !prev)
+  }, [])
+
+  const handleCloseSidebar = useCallback(() => {
+    setSidebarOpen(false)
+  }, [])
 
   return (
     <div className="min-h-screen bg-[#f0f4f9] flex flex-col font-sans text-slate-800">
       <Navbar
-        onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+        onToggleSidebar={handleToggleSidebar}
         isSidebarOpen={sidebarOpen}
       />
 
@@ -933,7 +1013,7 @@ export default function Attendance() {
         <Sidebar
           activeTab="Attendance"
           isOpen={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
+          onClose={handleCloseSidebar}
         />
 
         <main
@@ -1421,8 +1501,8 @@ export default function Attendance() {
                           <Pagination
                             currentPage={safeUnmatchedPage}
                             totalPages={unmatchedTotalPages}
-                            totalItems={unmatchedRecords.length}
-                            filteredItems={unmatchedRecords.length}
+                            totalItems={isUnmatchedServerPaginated ? unmatchedMeta.total : unmatchedRecords.length}
+                            filteredItems={isUnmatchedServerPaginated ? unmatchedMeta.total : unmatchedRecords.length}
                             startIndex={unmatchedStartIndex}
                             endIndex={unmatchedEndIndex}
                             itemLabel="unmatched records"
