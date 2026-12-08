@@ -152,12 +152,16 @@ export default function Dashboard() {
     () => JSON.parse(queryParamsKey),
     [queryParamsKey]
   )
+  const nowDate = new Date()
+  const currentMonthKey = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`
+
   const monthScopedParamsKey = useMemo(
     () =>
       JSON.stringify(
         buildDashboardChartQueryParams(filters, { defaultToCurrentMonth: true })
       ),
-    [filters]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filters, currentMonthKey]
   )
   const monthScopedQueryParams = useMemo(
     () => JSON.parse(monthScopedParamsKey),
@@ -504,7 +508,7 @@ export default function Dashboard() {
                 />
 
                 <AttritionRateChart
-                  data={chartsState.monthlyAttrition.data}
+                  data={chartsState.monthlyAttrition.data?.items}
                   loading={chartsState.monthlyAttrition.loading}
                   error={chartsState.monthlyAttrition.error}
                   onRetry={retryHandlers.monthlyAttrition}
@@ -553,9 +557,12 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Right Side: Operators Required vs Available (Actions Planned for Manpower Shortage commented out below) */}
+            {/* Right Side: Absenteeism & Retention (Actions Planned for Manpower Shortage commented out below) */}
             <div className="lg:col-span-4 xl:col-span-3 grid grid-cols-1 gap-4 self-start">
-              <OperatorsRequiredVsAvailable />
+              <OperatorsRequiredVsAvailable
+                dailyAbsenteeism={chartsState.dailyAbsenteeism}
+                monthlyAttrition={chartsState.monthlyAttrition}
+              />
               {/* <ActionsPlannedForManpower /> */}
             </div>
           </div>

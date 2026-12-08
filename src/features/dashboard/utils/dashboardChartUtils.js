@@ -461,13 +461,20 @@ export const downsampleDailySeries = (items = [], maxPoints = MAX_CHART_POINTS) 
     const slice = items.slice(i, i + bucketSize);
     const first = slice[0] || {};
     const last = slice[slice.length - 1] || first;
-    const count = slice.length;
 
-    const avgInt = (key) =>
-      Math.round(slice.reduce((sum, item) => sum + (Number(item?.[key]) || 0), 0) / count);
+    const avgInt = (key) => {
+      const valid = slice.filter(
+        (item) => item?.hasData !== false && item?.[key] !== null && item?.[key] !== undefined
+      );
+      if (valid.length === 0) return null;
+      return Math.round(
+        valid.reduce((sum, item) => sum + (Number(item[key]) || 0), 0) / valid.length
+      );
+    };
 
     const avgFloat1 = (key) => {
       const vals = slice
+        .filter((item) => item?.hasData !== false)
         .map((item) => item?.[key])
         .filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)));
       if (vals.length === 0) return null;
@@ -475,8 +482,11 @@ export const downsampleDailySeries = (items = [], maxPoints = MAX_CHART_POINTS) 
       return Math.round((sum / vals.length) * 10) / 10;
     };
 
+    const bucketHasData = slice.some((item) => item?.hasData !== false);
+
     const merged = {
       ...first,
+      hasData: bucketHasData,
       date:
         slice.length === 1 || first.date === last.date
           ? String(first.date || "")
@@ -490,14 +500,25 @@ export const downsampleDailySeries = (items = [], maxPoints = MAX_CHART_POINTS) 
     if ("male" in first) merged.male = avgInt("male");
     if ("other" in first) merged.other = avgInt("other");
     if ("value" in first) {
-      const avgVal =
-        Math.round(
-          (slice.reduce((sum, item) => sum + (Number(item?.value) || 0), 0) / count) *
-          10
-        ) / 10;
-      merged.value = avgVal;
-      if ("inThousands" in first || "label" in first) {
-        merged.label = formatCompactRupeeLabel(avgVal, Boolean(first.inThousands));
+      const validVals = slice.filter(
+        (item) => item?.hasData !== false && item?.value !== null && item?.value !== undefined
+      );
+      if (validVals.length === 0) {
+        merged.value = null;
+        if ("inThousands" in first || "label" in first) {
+          merged.label = "";
+        }
+      } else {
+        const avgVal =
+          Math.round(
+            (validVals.reduce((sum, item) => sum + (Number(item.value) || 0), 0) /
+              validVals.length) *
+            10
+          ) / 10;
+        merged.value = avgVal;
+        if ("inThousands" in first || "label" in first) {
+          merged.label = formatCompactRupeeLabel(avgVal, Boolean(first.inThousands));
+        }
       }
     }
     if ("percentage" in first) merged.percentage = avgFloat1("percentage");
@@ -508,9 +529,30 @@ export const downsampleDailySeries = (items = [], maxPoints = MAX_CHART_POINTS) 
   return bucketed;
 };
 
+const filterItemsByIsoScope = (list = [], scopeOptions = {}) => {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const fromIso = String(scopeOptions?.fromDate || "").trim().slice(0, 10);
+  const toIso = String(scopeOptions?.toDate || "").trim().slice(0, 10);
+  const singleIso = String(scopeOptions?.date || "").trim().slice(0, 10);
+  if (!fromIso && !toIso && !singleIso) return list;
+
+  return list.filter((d) => {
+    const rawIso = String(
+      d?.isoDate ?? d?.iso_date ?? (typeof d?.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(d.date) ? d.date : "")
+    )
+      .trim()
+      .slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawIso)) return true;
+    if (singleIso && !fromIso && !toIso) return rawIso === singleIso;
+    if (fromIso && rawIso < fromIso) return false;
+    if (toIso && rawIso > toIso) return false;
+    return true;
+  });
+};
+
 const fillDailySeriesForDateRange = (
   items = [],
-  buildZeroEntry,
+  buildEmptyEntry,
   scopeOptions = {}
 ) => {
   const bounds = getCurrentMonthBounds(scopeOptions?.referenceDate);
@@ -521,11 +563,11 @@ const fillDailySeriesForDateRange = (
   items.forEach((item) => {
     const key = normalizeCalendarDayKey(item?.date, bounds.month);
     if (key) {
-      byDay.set(key, { ...item, date: key });
+      byDay.set(key, { ...item, date: key, hasData: item?.hasData !== false });
     }
   });
 
-  const filled = dayLabels.map((label) => byDay.get(label) || buildZeroEntry(label));
+  const filled = dayLabels.map((label) => byDay.get(label) || buildEmptyEntry(label));
   return downsampleDailySeries(filled);
 };
 
@@ -536,13 +578,16 @@ export const normalizeDailyManpowerData = (
   responseOrPayload,
   scopeOptions = {}
 ) => {
-  const list = extractSeriesArray(responseOrPayload, [
-    "dailyManpower",
-    "daily_manpower",
-    "manpower",
-    "dailyTrend",
-    "daily_trend",
-  ]);
+  const list = filterItemsByIsoScope(
+    extractSeriesArray(responseOrPayload, [
+      "dailyManpower",
+      "daily_manpower",
+      "manpower",
+      "dailyTrend",
+      "daily_trend",
+    ]),
+    scopeOptions
+  );
 
   const mapped = list.map((d) => ({
     date:
@@ -585,15 +630,17 @@ export const normalizeDailyManpowerData = (
       d?.target,
       0
     ),
+    hasData: true,
   }));
 
   return fillDailySeriesForDateRange(
     mapped,
     (dateLabel) => ({
       date: dateLabel,
-      actual: 0,
-      present: 0,
-      requirement: 0,
+      actual: null,
+      present: null,
+      requirement: null,
+      hasData: false,
     }),
     scopeOptions
   );
@@ -603,6 +650,9 @@ export const normalizeDailyManpowerData = (
  * Normalizes GET /api/v1/dashboard/monthly-attrition
  */
 export const normalizeMonthlyAttritionData = (responseOrPayload) => {
+  const obj = unwrapObject(responseOrPayload);
+  const src = obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {};
+
   const list = extractSeriesArray(responseOrPayload, [
     "monthlyAttrition",
     "monthly_attrition",
@@ -612,7 +662,7 @@ export const normalizeMonthlyAttritionData = (responseOrPayload) => {
     "months",
   ]);
 
-  return list.map((d) => ({
+  const items = list.map((d) => ({
     month:
       formatMonthAxisLabel(
         d?.month ??
@@ -637,6 +687,20 @@ export const normalizeMonthlyAttritionData = (responseOrPayload) => {
       0
     ),
   }));
+
+  const summary = {
+    totalEmployeesLeft: toNumberOrNull(
+      src.totalEmployeesLeft ?? src.total_employees_left
+    ),
+    totalHeadcount: toNumberOrNull(
+      src.totalHeadcount ?? src.total_headcount
+    ),
+    overallAttritionRate: toNumberOrNull(
+      src.overallAttritionRate ?? src.overall_attrition_rate
+    ),
+  };
+
+  return { items, summary };
 };
 
 /**
@@ -646,13 +710,16 @@ export const normalizeDailySalaryData = (
   responseOrPayload,
   scopeOptions = {}
 ) => {
-  const list = extractSeriesArray(responseOrPayload, [
-    "dailySalary",
-    "daily_salary",
-    "salaryDistribution",
-    "salary_distribution",
-    "salary",
-  ]);
+  const list = filterItemsByIsoScope(
+    extractSeriesArray(responseOrPayload, [
+      "dailySalary",
+      "daily_salary",
+      "salaryDistribution",
+      "salary_distribution",
+      "salary",
+    ]),
+    scopeOptions
+  );
 
   const mapped = list.map((d) => {
     const explicitK =
@@ -709,6 +776,7 @@ export const normalizeDailySalaryData = (
       label: rawTextLabel
         ? String(rawTextLabel)
         : formatCompactRupeeLabel(rawValue, inThousands),
+      hasData: true,
     };
   });
 
@@ -718,9 +786,10 @@ export const normalizeDailySalaryData = (
     mapped,
     (dateLabel) => ({
       date: dateLabel,
-      value: 0,
+      value: null,
       inThousands: inThousandsMode,
-      label: formatCompactRupeeLabel(0, inThousandsMode),
+      label: "",
+      hasData: false,
     }),
     scopeOptions
   );
@@ -736,14 +805,17 @@ export const normalizeDailyAbsenteeismData = (
   const obj = unwrapObject(responseOrPayload);
   const src = obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {};
 
-  const list = extractSeriesArray(responseOrPayload, [
-    "dailyAbsenteeism",
-    "daily_absenteeism",
-    "absenteeismRate",
-    "absenteeism_rate",
-    "absenteeism",
-    "trend",
-  ]);
+  const list = filterItemsByIsoScope(
+    extractSeriesArray(responseOrPayload, [
+      "dailyAbsenteeism",
+      "daily_absenteeism",
+      "absenteeismRate",
+      "absenteeism_rate",
+      "absenteeism",
+      "trend",
+    ]),
+    scopeOptions
+  );
 
   const rawItems = list.map((d) => ({
     date:
@@ -781,15 +853,17 @@ export const normalizeDailyAbsenteeismData = (
       d?.total_active_users ??
       d?.totalUsers
     ),
+    hasData: true,
   }));
 
   const items = fillDailySeriesForDateRange(
     rawItems,
     (dateLabel) => ({
       date: dateLabel,
-      value: 0,
-      percentage: 0,
+      value: null,
+      percentage: null,
       activeUsers: null,
+      hasData: false,
     }),
     scopeOptions
   );
@@ -845,12 +919,30 @@ export const normalizeDailyAbsenteeismData = (
         ? Math.round((absentCount / activeUsers) * 1000) / 10
         : null;
 
+  const totalActiveUsers = toNumberOrNull(
+    src?.totalActiveUsers ?? src?.total_active_users
+  );
+  const totalAbsentCount = toNumberOrNull(
+    src?.totalAbsentCount ?? src?.total_absent_count
+  );
+  const averageAbsentPercentage = toNumberOrNull(
+    src?.averageAbsentPercentage ?? src?.average_absent_percentage
+  );
+
   const summary =
-    absentCount !== null || computedPct !== null || activeUsers !== null
+    absentCount !== null ||
+    computedPct !== null ||
+    activeUsers !== null ||
+    totalActiveUsers !== null ||
+    totalAbsentCount !== null ||
+    averageAbsentPercentage !== null
       ? {
         absentCount,
         absentPercentage: computedPct,
         activeUsers,
+        totalActiveUsers,
+        totalAbsentCount,
+        averageAbsentPercentage,
         date:
           formatDateAxisLabel(
             todaySrc?.date ?? src?.todayDate ?? src?.today_date
@@ -965,15 +1057,18 @@ export const normalizeGenderDistributionData = (
   const obj = unwrapObject(responseOrPayload);
   const src = obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {};
 
-  let list = extractSeriesArray(responseOrPayload, [
-    "genderDistribution",
-    "gender_distribution",
-    "dailyGender",
-    "daily_gender",
-    "distribution",
-    "breakdownList",
-    "breakdown_list",
-  ]);
+  let list = filterItemsByIsoScope(
+    extractSeriesArray(responseOrPayload, [
+      "genderDistribution",
+      "gender_distribution",
+      "dailyGender",
+      "daily_gender",
+      "distribution",
+      "breakdownList",
+      "breakdown_list",
+    ]),
+    scopeOptions
+  );
 
   const rawBreakdownObj =
     (src.breakdown && typeof src.breakdown === "object" ? src.breakdown : null) ||
@@ -1104,29 +1199,6 @@ export const normalizeGenderDistributionData = (
         )
         : mappedItems;
     }
-  } else if (femaleTotal !== null || maleTotal !== null) {
-    isAggregateOnly = true;
-    const f = femaleTotal ?? 0;
-    const m = maleTotal ?? 0;
-    const o = otherTotal ?? 0;
-    const refDate =
-      scopeOptions?.referenceDate instanceof Date &&
-      !Number.isNaN(scopeOptions.referenceDate.getTime())
-        ? scopeOptions.referenceDate
-        : new Date();
-    const refIso = `${refDate.getFullYear()}-${String(refDate.getMonth() + 1).padStart(2, "0")}-${String(refDate.getDate()).padStart(2, "0")}`;
-    const anchorDate = formatDateAxisLabel(scopeOptions?.date || refIso);
-    items = fillDailySeriesForDateRange(
-      [{ date: anchorDate, female: f, male: m, other: o, hasData: true }],
-      (dateLabel) => ({
-        date: dateLabel,
-        female: null,
-        male: null,
-        other: null,
-        hasData: false,
-      }),
-      scopeOptions
-    );
   } else {
     items = fillDailySeriesForDateRange(
       [],

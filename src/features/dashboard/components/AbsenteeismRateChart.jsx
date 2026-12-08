@@ -102,24 +102,34 @@ function AbsenteeismRateChart({
                           Daily Movement
                         </span>
                       </div>
-                      <div className="flex items-center justify-between space-x-3 text-xs py-0.5">
-                        <span className="flex items-center space-x-1.5 text-slate-300 font-medium">
-                          <span className="w-2.5 h-2.5 rounded-full inline-block bg-[#0284c7] shrink-0 shadow-2xs" />
-                          <span>Absent Count:</span>
-                        </span>
-                        <span className="font-bold text-white text-xs">
-                          {chartData[hovered.idx].value}
-                        </span>
-                      </div>
-                      {chartData[hovered.idx].percentage !== null &&
-                        chartData[hovered.idx].percentage !== undefined && (
+                      {chartData[hovered.idx].hasData === false ||
+                      chartData[hovered.idx].value === null ||
+                      chartData[hovered.idx].value === undefined ? (
+                        <div className="text-[11px] text-slate-400 italic py-0.5">
+                          No uploaded data
+                        </div>
+                      ) : (
+                        <>
                           <div className="flex items-center justify-between space-x-3 text-xs py-0.5">
-                            <span className="text-slate-300 font-medium">Absent %:</span>
-                            <span className="font-bold text-sky-300 text-xs">
-                              {chartData[hovered.idx].percentage}%
+                            <span className="flex items-center space-x-1.5 text-slate-300 font-medium">
+                              <span className="w-2.5 h-2.5 rounded-full inline-block bg-[#0284c7] shrink-0 shadow-2xs" />
+                              <span>Absent Count:</span>
+                            </span>
+                            <span className="font-bold text-white text-xs">
+                              {chartData[hovered.idx].value}
                             </span>
                           </div>
-                        )}
+                          {chartData[hovered.idx].percentage !== null &&
+                            chartData[hovered.idx].percentage !== undefined && (
+                              <div className="flex items-center justify-between space-x-3 text-xs py-0.5">
+                                <span className="text-slate-300 font-medium">Absent %:</span>
+                                <span className="font-bold text-sky-300 text-xs">
+                                  {chartData[hovered.idx].percentage}%
+                                </span>
+                              </div>
+                            )}
+                        </>
+                      )}
                     </>
                   ),
                 }
@@ -171,9 +181,11 @@ function AbsenteeismRateChart({
 
                 {chartData.map((d, i) => {
                   const centerX = padding.left + i * slotWidth + slotWidth / 2
+                  const hasEntryData =
+                    d?.hasData !== false && d?.value !== null && d?.value !== undefined
                   const barX = centerX - effectiveBarWidth / 2
-                  const barY = getY(d.value)
-                  const barHeight = getBarHeight(d.value)
+                  const barY = hasEntryData ? getY(d.value) : padding.top + chartHeight
+                  const barHeight = hasEntryData ? getBarHeight(d.value) : 0
                   const isHovered = hovered?.idx === i
 
                   return (
@@ -189,28 +201,32 @@ function AbsenteeismRateChart({
                         />
                       )}
 
-                      <rect
-                        x={barX}
-                        y={barY}
-                        width={effectiveBarWidth}
-                        height={Math.max(barHeight, 0)}
-                        fill={isHovered ? '#0369a1' : 'url(#absenteeismBarGrad)'}
-                        rx="4.5"
-                        opacity={hovered === null || isHovered ? 1 : 0.82}
-                        className={enableBarTransition ? 'transition-all' : undefined}
-                      />
+                      {hasEntryData && (
+                        <>
+                          <rect
+                            x={barX}
+                            y={barY}
+                            width={effectiveBarWidth}
+                            height={Math.max(barHeight, 0)}
+                            fill={isHovered ? '#0369a1' : 'url(#absenteeismBarGrad)'}
+                            rx="4.5"
+                            opacity={hovered === null || isHovered ? 1 : 0.82}
+                            className={enableBarTransition ? 'transition-all' : undefined}
+                          />
 
-                      <text
-                        x={centerX}
-                        y={barY - 6}
-                        textAnchor="middle"
-                        fill={isHovered ? '#0284c7' : '#0f172a'}
-                        fontSize="11"
-                        fontWeight={isHovered ? '800' : '700'}
-                        className="select-none"
-                      >
-                        {d.value}
-                      </text>
+                          <text
+                            x={centerX}
+                            y={barY - 6}
+                            textAnchor="middle"
+                            fill={isHovered ? '#0284c7' : '#0f172a'}
+                            fontSize="11"
+                            fontWeight={isHovered ? '800' : '700'}
+                            className="select-none"
+                          >
+                            {d.value}
+                          </text>
+                        </>
+                      )}
 
                       <text
                         x={centerX}

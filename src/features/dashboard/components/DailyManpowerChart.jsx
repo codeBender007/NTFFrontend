@@ -101,23 +101,29 @@ function DailyManpowerChart({
                         <span>{chartData[hoveredIndex.idx].date}</span>
                         <span className="text-[11px] text-slate-400 font-medium">Headcount</span>
                       </div>
-                      {series.map((s) => (
-                        <div
-                          key={s.key}
-                          className="flex items-center justify-between space-x-3 text-xs py-0.5"
-                        >
-                          <span className="flex items-center space-x-1.5 text-slate-300 font-medium">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full inline-block shrink-0 shadow-2xs"
-                              style={{ backgroundColor: s.color }}
-                            />
-                            <span>{s.label}:</span>
-                          </span>
-                          <span className="font-bold text-white text-xs">
-                            {chartData[hoveredIndex.idx][s.key]}
-                          </span>
+                      {chartData[hoveredIndex.idx].hasData === false ? (
+                        <div className="text-[11px] text-slate-400 italic py-0.5">
+                          No uploaded data
                         </div>
-                      ))}
+                      ) : (
+                        series.map((s) => (
+                          <div
+                            key={s.key}
+                            className="flex items-center justify-between space-x-3 text-xs py-0.5"
+                          >
+                            <span className="flex items-center space-x-1.5 text-slate-300 font-medium">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full inline-block shrink-0 shadow-2xs"
+                                style={{ backgroundColor: s.color }}
+                              />
+                              <span>{s.label}:</span>
+                            </span>
+                            <span className="font-bold text-white text-xs">
+                              {chartData[hoveredIndex.idx][s.key] ?? '-'}
+                            </span>
+                          </div>
+                        ))
+                      )}
                     </>
                   ),
                 }
@@ -164,6 +170,7 @@ function DailyManpowerChart({
                   const groupCenterX = getGroupCenterX(plotWidth, groupIdx)
                   const startX = groupCenterX - totalBarsWidth / 2
                   const isHovered = hoveredIndex?.idx === groupIdx
+                  const hasEntryData = item?.hasData !== false
 
                   return (
                     <g key={`group-${groupIdx}`}>
@@ -179,8 +186,10 @@ function DailyManpowerChart({
                         />
                       )}
 
-                      {series.map((s, seriesIdx) => {
-                        const val = item[s.key] || 0
+                      {hasEntryData && series.map((s, seriesIdx) => {
+                        const rawVal = item[s.key]
+                        if (rawVal === null || rawVal === undefined) return null
+                        const val = rawVal
                         const barX = startX + seriesIdx * (barWidth + barGap)
                         const bHeight = getBarHeight(val)
                         const barY = getY(val)
