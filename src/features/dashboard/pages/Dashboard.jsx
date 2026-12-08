@@ -557,9 +557,10 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Right Side: Absenteeism & Retention (Actions Planned for Manpower Shortage commented out below) */}
+            {/* Right Side: Skill Level Actual Vs Present (Actions Planned for Manpower Shortage commented out below) */}
             <div className="lg:col-span-4 xl:col-span-3 grid grid-cols-1 gap-4 self-start">
               <OperatorsRequiredVsAvailable
+                skillLevelDistribution={chartsState.skillLevelDistribution}
                 dailyAbsenteeism={chartsState.dailyAbsenteeism}
                 monthlyAttrition={chartsState.monthlyAttrition}
               />
