@@ -264,8 +264,8 @@ const mapUsersFromApi = (data) => {
 // Trainee table columns: dedicated Trainee ID & Trainee Name + Training Day + Status + remaining User columns
 const TRAINEE_TABLE_COLUMNS = [
   { label: "SNo", key: "sno" },
-  { label: "Trainee ID", key: "traineeId" },
-  { label: "Trainee Name", key: "empName" },
+  { label: "DOJO Employee ID", key: "traineeId" },
+  { label: "DOJO Employee Name", key: "empName" },
   { label: "Training Day", key: "trainingDay" },
   { label: "Status", key: "trainingStatus" },
   ...USER_COLUMNS.filter(
@@ -635,7 +635,7 @@ const TraineeEmployees = ({
           setLoadError(
             getApiErrorMessage(
               error,
-              "Unable to load trainee employees. Please try again."
+              "Unable to load DOJO employees. Please try again."
             )
           );
         }
@@ -817,11 +817,11 @@ const TraineeEmployees = ({
       if (importedCount > 0) {
         triggerReload();
         showSuccess(
-          `Excel uploaded successfully! Imported ${importedCount} trainee employee${importedCount === 1 ? "" : "s"
+          `Excel uploaded successfully! Imported ${importedCount} DOJO employee${importedCount === 1 ? "" : "s"
           }.`
         );
       } else {
-        showError("No valid trainee rows found in the spreadsheet.");
+        showError("No valid DOJO employee rows found in the spreadsheet.");
       }
     } catch (err) {
       console.error("Trainee Excel import error:", err);
@@ -839,7 +839,7 @@ const TraineeEmployees = ({
     if (downloading || uploading || loading) return;
 
     if (!tableRows || tableRows.length === 0) {
-      showError("No trainee employees available to export.");
+      showError("No DOJO employees available to export.");
       return;
     }
 
@@ -847,8 +847,8 @@ const TraineeEmployees = ({
     try {
       const baseRows = buildUsersExportRows(tableRows, USER_COLUMNS);
       const exportRows = tableRows.map((trainee, idx) => ({
-        "Trainee ID": resolveTraineeId(trainee),
-        "Trainee Name": trainee.empName || trainee.name || "",
+        "DOJO Employee ID": resolveTraineeId(trainee),
+        "DOJO Employee Name": trainee.empName || trainee.name || "",
         "Training Day": trainee.trainingDay || "",
         "Training Status": trainee.isDepartmentAssigned
           ? "Dept Assigned"
@@ -856,20 +856,20 @@ const TraineeEmployees = ({
         ...baseRows[idx],
       }));
 
-      const fileName = formatExportFilename("trainee_employees");
+      const fileName = formatExportFilename("dojo_employees");
       const result = await exportRowsToExcel({
         rows: exportRows,
-        sheetName: "Trainees",
+        sheetName: "DOJO Employees",
         fileName,
       });
 
       showSuccess(
-        `Excel downloaded successfully! Exported ${result.count} trainee${result.count === 1 ? "" : "s"
+        `Excel downloaded successfully! Exported ${result.count} DOJO employee${result.count === 1 ? "" : "s"
         } to ${result.fileName}.`
       );
     } catch (err) {
       console.error("Trainee Excel export error:", err);
-      showError(err?.message || "Failed to export trainees to Excel.");
+      showError(err?.message || "Failed to export DOJO employees to Excel.");
     } finally {
       setDownloading(false);
     }
@@ -1075,8 +1075,8 @@ const TraineeEmployees = ({
       setFormModalOpen(false);
       showToast(
         editingTrainee
-          ? "Trainee employee updated successfully."
-          : "Trainee employee added to 3-day training."
+          ? "DOJO employee updated successfully."
+          : "DOJO employee added to 3-day DOJO training."
       );
     } finally {
       setSaving(false);
@@ -1550,7 +1550,7 @@ const TraineeEmployees = ({
       );
       setDeleteModalOpen(false);
       setDeleteTarget(null);
-      showToast("Trainee employee removed.");
+      showToast("DOJO employee removed.");
     } finally {
       setSaving(false);
     }
@@ -2005,10 +2005,10 @@ const TraineeEmployees = ({
 
           <div className="min-w-0">
             <h1 className="text-base font-bold text-slate-900">
-              Trainee Employees (3-Day Training)
+              DOJO Employees (3-Day DOJO Training)
             </h1>
             <p className="mt-0.5 text-xs text-slate-500">
-              Track new employees across their 3-day induction training and assign completed trainees to departments
+              Track employees across their 3-day DOJO training and assign completed employees to departments
             </p>
           </div>
         </div>
@@ -2068,7 +2068,7 @@ const TraineeEmployees = ({
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors sm:w-auto cursor-pointer"
           >
             <CirclePlus size={15} />
-            Add Trainee
+            Add DOJO Employee
           </button>
         </div>
       </div>
@@ -2091,9 +2091,9 @@ const TraineeEmployees = ({
         {/* TABLE TOOLBAR */}
         <div className="flex flex-col gap-3 border-b border-slate-200/80 bg-slate-50/50 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h3 className="text-sm font-bold text-slate-900">Trainee Employees</h3>
+            <h3 className="text-sm font-bold text-slate-900">DOJO Employees</h3>
             <span className="rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[11px] font-semibold text-[#0284c7]">
-              {tableRows.length} {tableRows.length === 1 ? "Trainee" : "Trainees"}
+              {tableRows.length} {tableRows.length === 1 ? "DOJO Employee" : "DOJO Employees"}
             </span>
           </div>
 
@@ -2162,7 +2162,7 @@ const TraineeEmployees = ({
                         className="mb-3 animate-pulse opacity-40 text-slate-400"
                       />
                       <p className="text-sm font-medium">
-                        Loading trainee employees...
+                        Loading DOJO employees...
                       </p>
                     </div>
                   </td>
@@ -2198,13 +2198,13 @@ const TraineeEmployees = ({
                       />
                       <p className="mb-1 text-sm font-semibold text-slate-600">
                         {hasActiveFilters
-                          ? "No trainee employees match your current filters."
-                          : "No trainee employees currently in 3-day training."}
+                          ? "No DOJO employees match your current filters."
+                          : "No DOJO employees currently in 3-day DOJO training."}
                       </p>
                       <p className="mb-4 text-xs text-slate-400">
                         {hasActiveFilters
-                          ? "Try clearing search or filter criteria to view all trainees."
-                          : "Add a new trainee employee or upload an Excel sheet to begin 3-day training."}
+                          ? "Try clearing search or filter criteria to view all DOJO employees."
+                          : "Add a new DOJO employee or upload an Excel sheet to begin 3-day DOJO training."}
                       </p>
                       {hasActiveFilters ? (
                         <button
@@ -2226,7 +2226,7 @@ const TraineeEmployees = ({
                           className="flex items-center gap-2 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer"
                         >
                           <CirclePlus size={15} />
-                          Add Trainee
+                          Add DOJO Employee
                         </button>
                       )}
                     </div>
@@ -2293,7 +2293,7 @@ const TraineeEmployees = ({
                                 <span className="font-semibold">
                                   {trainee.empName ||
                                     trainee.name ||
-                                    "Unnamed Trainee"}
+                                    "Unnamed DOJO Employee"}
                                 </span>
                                 {isDisabledRow && (
                                   <span className="inline-flex items-center gap-1 rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
@@ -2496,7 +2496,7 @@ const TraineeEmployees = ({
                           <button
                             type="button"
                             disabled={isDisabledRow}
-                            title="Edit trainee"
+                            title="Edit DOJO employee"
                             onClick={() => openEditModal(trainee)}
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-sky-50 hover:text-[#0284c7] hover:border-sky-300 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
@@ -2506,7 +2506,7 @@ const TraineeEmployees = ({
                           <button
                             type="button"
                             disabled={isDisabledRow}
-                            title="Remove trainee"
+                            title="Remove DOJO employee"
                             onClick={() => openDeleteModal(trainee)}
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
@@ -2537,7 +2537,7 @@ const TraineeEmployees = ({
             <span className="font-semibold text-slate-900">
               {tableRows.length}
             </span>{" "}
-            trainee employees
+            DOJO employees
           </p>
 
           <div className="flex flex-wrap items-center gap-1">
@@ -2610,7 +2610,7 @@ const TraineeEmployees = ({
                     Assign Department &amp; Move to Users
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Complete mandatory employee details to promote trainee into the main Users table
+                    Complete mandatory employee details to promote DOJO employee into the main Users table
                   </p>
                 </div>
               </div>
@@ -2630,7 +2630,7 @@ const TraineeEmployees = ({
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-slate-900 truncate">
-                    {assignTarget.empName || assignTarget.name || "Trainee Employee"}
+                    {assignTarget.empName || assignTarget.name || "DOJO Employee"}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     Joined{" "}
@@ -3122,7 +3122,7 @@ const TraineeEmployees = ({
           <div className="max-h-full w-full max-w-[720px] overflow-hidden rounded-xl bg-white shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3.5">
               <h2 className="text-sm font-bold text-slate-900">
-                {editingTrainee ? "Edit Trainee Employee" : "Add Trainee Employee"}
+                {editingTrainee ? "Edit DOJO Employee" : "Add DOJO Employee"}
               </h2>
 
               <button
@@ -3241,7 +3241,7 @@ const TraineeEmployees = ({
                   disabled={saving}
                   className="rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
                 >
-                  {editingTrainee ? "Save Changes" : "Save Trainee"}
+                  {editingTrainee ? "Save Changes" : "Save DOJO Employee"}
                 </button>
               </div>
             </div>
@@ -3262,7 +3262,7 @@ const TraineeEmployees = ({
           <div className="max-h-full w-full max-w-[520px] overflow-hidden rounded-xl bg-white shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3.5">
               <h2 className="text-sm font-bold text-slate-900">
-                Confirm Remove Trainee
+                Confirm Remove DOJO Employee
               </h2>
 
               <button
@@ -3280,7 +3280,7 @@ const TraineeEmployees = ({
                 <strong className="text-slate-900 font-semibold">
                   &ldquo;{deleteTarget?.empName}&rdquo;
                 </strong>{" "}
-                from the 3-day Trainee Employee list?
+                from the 3-day DOJO Employee list?
               </div>
 
               <div className="mt-6 flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
@@ -3298,7 +3298,7 @@ const TraineeEmployees = ({
                   disabled={saving}
                   className="rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
                 >
-                  Remove Trainee
+                  Remove DOJO Employee
                 </button>
               </div>
             </div>

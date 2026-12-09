@@ -81,8 +81,8 @@ export const lmsMenus = [
   },
   {
     id: "Trainee Employee",
-    name: "Trainee Employee",
-    label: "Trainee Employee",
+    name: "DOJO Management",
+    label: "DOJO Management",
     icon: UserPlus,
     path: "/lms/trainee-employees",
     nestedPaths: [

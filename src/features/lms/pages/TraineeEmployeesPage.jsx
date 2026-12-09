@@ -27,7 +27,7 @@ const TraineeEmployeesPage = () => {
 
   const kpiData = [
     {
-      title: "Total Trainees",
+      title: "Total DOJO Employees",
       value: trainees.length,
       color: "blue",
       icon: <UsersIcon size={22} />,
@@ -64,7 +64,7 @@ const TraineeEmployeesPage = () => {
       <div className="bg-[#0b295c] text-white rounded-lg px-4 py-2.5 sm:px-5 sm:py-3 shadow-xs mb-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 select-none">
         <div>
           <h2 className="text-base sm:text-xl font-bold font-serif tracking-tight text-white select-none">
-            Trainee Employee Management
+            DOJO Management
           </h2>
         </div>
       </div>

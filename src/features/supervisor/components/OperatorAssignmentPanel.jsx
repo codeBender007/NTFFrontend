@@ -16,6 +16,8 @@ import UserApi from "@/features/lms/services/UserApi.js";
 import QuestionPaperApi, {
   getApiErrorMessage,
 } from "@/features/lms/services/QuestionPaperApi.js";
+import Pagination from "@/components/Pagination.jsx";
+import { DEFAULT_PAGE_SIZE, paginateRows } from "@/utils/paginationUtils";
 import {
   getUser,
   isSupervisor,
@@ -63,6 +65,7 @@ export default function OperatorAssignmentPanel({
   const [operatorError, setOperatorError] = useState(null);
   const [assignmentError, setAssignmentError] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
 
   // Map of operator_id (string) -> assignment object from GET /api/v1/lms/question-papers/assignments
@@ -272,6 +275,17 @@ export default function OperatorAssignmentPanel({
       );
     });
   }, [operators, searchQuery]);
+
+  const {
+    totalPages,
+    safeCurrentPage,
+    startIndex,
+    endIndex,
+    paginatedRows: paginatedOperators,
+  } = useMemo(
+    () => paginateRows(filteredOperators, currentPage, DEFAULT_PAGE_SIZE),
+    [filteredOperators, currentPage]
+  );
 
   const allFilteredSelected =
     filteredOperators.length > 0 &&
@@ -580,7 +594,10 @@ export default function OperatorAssignmentPanel({
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
                 placeholder="Search name, paycode, line..."
                 className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:bg-white focus:border-[#0284c7] transition"
               />
@@ -748,7 +765,10 @@ export default function OperatorAssignmentPanel({
                         </p>
                         <button
                           type="button"
-                          onClick={() => setSearchQuery("")}
+                          onClick={() => {
+                            setSearchQuery("");
+                            setCurrentPage(1);
+                          }}
                           className="text-xs font-semibold text-[#0284c7] hover:underline cursor-pointer"
                         >
                           Clear search filter
@@ -759,7 +779,7 @@ export default function OperatorAssignmentPanel({
                 )}
 
               {!loadingOperators &&
-                filteredOperators.map((op, idx) => {
+                paginatedOperators.map((op, idx) => {
                   const idKey = String(op.id ?? idx);
                   const isChecked = selectedIds.has(idKey);
                   const assignment = assignmentsByOperatorId[idKey];
@@ -853,6 +873,21 @@ export default function OperatorAssignmentPanel({
             </tbody>
           </table>
         </div>
+
+        {!loadingOperators && filteredOperators.length > 0 && (
+          <div className="px-5 pb-4">
+            <Pagination
+              currentPage={safeCurrentPage}
+              totalPages={totalPages}
+              totalItems={operators.length}
+              filteredItems={filteredOperators.length}
+              startIndex={startIndex}
+              endIndex={endIndex}
+              itemLabel="operators"
+              onPageChange={setCurrentPage}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

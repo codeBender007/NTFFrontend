@@ -1,139 +1,238 @@
 import React, { useState, useEffect } from 'react'
-import { X, Check } from 'lucide-react'
+import { X } from 'lucide-react'
+import { chartMonthToInputValue, inputValueToChartMonth } from '../utils/cmsStorage.js'
 
-export default function AddMonthDataModal({
-  isOpen,
-  onClose,
-  chartTitle,
-  months = [],
-  currentData = [],
-  onSave,
-}) {
-  const [selectedMonth, setSelectedMonth] = useState(months[0] || 'Apr-25')
-  const [targetVal, setTargetVal] = useState('0')
-  const [actualVal, setActualVal] = useState('')
+function getInitialValues(initialMonth, currentData) {
+  const defaultChartMonth = initialMonth || currentData[0]?.month || 'Apr-25'
+  const existing = currentData.find((d) => d.month === defaultChartMonth)
+  return {
+    monthInput: chartMonthToInputValue(defaultChartMonth),
+    targetVal:
+      existing && existing.target !== null && existing.target !== undefined
+        ? String(existing.target)
+        : '0',
+    actualVal:
+      existing && existing.actual !== null && existing.actual !== undefined
+        ? String(existing.actual)
+        : '',
+  }
+}
+
+function ModalContent({ onClose, chartTitle, initialMonth, currentData, onSave }) {
+  const initial = getInitialValues(initialMonth, currentData)
+  const [monthInput, setMonthInput] = useState(initial.monthInput)
+  const [actualVal, setActualVal] = useState(initial.actualVal)
+  const [targetVal, setTargetVal] = useState(initial.targetVal)
+  const [errorMsg, setErrorMsg] = useState('')
 
   useEffect(() => {
-    if (isOpen && currentData.length > 0) {
-      const existing = currentData.find((d) => d.month === selectedMonth)
-      if (existing) {
-        setTargetVal(existing.target !== null && existing.target !== undefined ? String(existing.target) : '0')
-        setActualVal(existing.actual !== null && existing.actual !== undefined ? String(existing.actual) : '')
-      }
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose()
     }
-  }, [isOpen, selectedMonth, currentData])
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
 
-  if (!isOpen) return null
-
-  const handleMonthChange = (m) => {
-    setSelectedMonth(m)
-    const existing = currentData.find((d) => d.month === m)
-    if (existing) {
-      setTargetVal(existing.target !== null && existing.target !== undefined ? String(existing.target) : '0')
-      setActualVal(existing.actual !== null && existing.actual !== undefined ? String(existing.actual) : '')
-    } else {
-      setTargetVal('0')
-      setActualVal('')
+  const handleMonthChange = (nextInputVal) => {
+    setMonthInput(nextInputVal)
+    setErrorMsg('')
+    const chartMonth = inputValueToChartMonth(nextInputVal)
+    if (chartMonth) {
+      const existing = currentData.find((d) => d.month === chartMonth)
+      setTargetVal(
+        existing && existing.target !== null && existing.target !== undefined
+          ? String(existing.target)
+          : '0'
+      )
+      setActualVal(
+        existing && existing.actual !== null && existing.actual !== undefined
+          ? String(existing.actual)
+          : ''
+      )
     }
   }
 
   const handleSubmit = (e) => {
     e.preventDefault()
+    const chartMonth = inputValueToChartMonth(monthInput)
+    if (!chartMonth) {
+      setErrorMsg('Please select a valid Month & Year.')
+      return
+    }
+
+    const trimmedActual = actualVal.trim()
+    let parsedActual = null
+    if (trimmedActual !== '') {
+      const num = Number(trimmedActual)
+      if (!Number.isFinite(num) || num < 0) {
+        setErrorMsg('Actual Defects Value must be a non-negative number.')
+        return
+      }
+      parsedActual = num
+    }
+
+    const trimmedTarget = targetVal.trim()
+    let parsedTarget = 0
+    if (trimmedTarget !== '') {
+      const num = Number(trimmedTarget)
+      if (!Number.isFinite(num) || num < 0) {
+        setErrorMsg('Target for this Month must be a non-negative number.')
+        return
+      }
+      parsedTarget = num
+    }
+
     onSave({
-      month: selectedMonth,
-      target: targetVal !== '' ? Number(targetVal) : 0,
-      actual: actualVal !== '' ? Number(actualVal) : null,
+      month: chartMonth,
+      target: parsedTarget,
+      actual: parsedActual,
     })
     onClose()
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 select-none animate-in fade-in duration-150">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-6 space-y-5">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-4 animate-in fade-in duration-150"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cms-modal-title"
+    >
+      <div
+        className="w-full max-w-[440px] bg-white rounded-[20px] shadow-2xl border border-slate-200/80 p-6 sm:p-7"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 mb-5">
           <div>
-            <h3 className="text-base font-bold text-[#0b295c]">
-              Add / Update Month Data
+            <h3
+              id="cms-modal-title"
+              className="text-xl font-bold text-slate-900 tracking-tight leading-snug"
+            >
+              Update Month &amp; Target
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">{chartTitle}</p>
+            <p className="text-sm text-slate-500 mt-0.5">{chartTitle}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+            aria-label="Close modal"
+            className="p-1.5 -mr-1.5 -mt-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* 1. Month & Year */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Select Month
-            </label>
-            <select
-              value={selectedMonth}
-              onChange={(e) => handleMonthChange(e.target.value)}
-              className="w-full bg-[#f8fafc] border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-800 outline-none focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7] cursor-pointer"
+            <label
+              htmlFor={`cms-month-${chartTitle}`}
+              className="block text-sm font-semibold text-slate-600 mb-1.5"
             >
-              {months.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
+              Month &amp; Year
+            </label>
+            <input
+              id={`cms-month-${chartTitle}`}
+              type="month"
+              value={monthInput}
+              onChange={(e) => handleMonthChange(e.target.value)}
+              required
+              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all cursor-pointer"
+            />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Target Value
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                value={targetVal}
-                onChange={(e) => setTargetVal(e.target.value)}
-                placeholder="0"
-                className="w-full bg-[#f8fafc] border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-800 outline-none focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Actual Value
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                value={actualVal}
-                onChange={(e) => setActualVal(e.target.value)}
-                placeholder="Leave blank if 0 / null"
-                className="w-full bg-[#f8fafc] border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-800 outline-none focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7]"
-              />
-            </div>
+          {/* 2. Actual Defects Value */}
+          <div>
+            <label
+              htmlFor={`cms-actual-${chartTitle}`}
+              className="block text-sm font-semibold text-slate-600 mb-1.5"
+            >
+              Actual Defects Value
+            </label>
+            <input
+              id={`cms-actual-${chartTitle}`}
+              type="number"
+              step="any"
+              min="0"
+              value={actualVal}
+              onChange={(e) => {
+                setActualVal(e.target.value)
+                setErrorMsg('')
+              }}
+              placeholder="e.g. 1.28 (leave blank if not yet recorded)"
+              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all"
+            />
           </div>
 
-          <div className="pt-2 flex items-center justify-end space-x-2">
+          {/* 3. Target for this Month */}
+          <div>
+            <label
+              htmlFor={`cms-target-${chartTitle}`}
+              className="block text-sm font-semibold text-slate-600 mb-1.5"
+            >
+              Target for this Month
+            </label>
+            <input
+              id={`cms-target-${chartTitle}`}
+              type="number"
+              step="any"
+              min="0"
+              value={targetVal}
+              onChange={(e) => {
+                setTargetVal(e.target.value)
+                setErrorMsg('')
+              }}
+              placeholder="0"
+              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all"
+            />
+          </div>
+
+          {errorMsg && (
+            <p className="text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              {errorMsg}
+            </p>
+          )}
+
+          {/* Footer Actions */}
+          <div className="pt-2 flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-medium rounded-xl transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-[#0b295c] hover:bg-[#1d4ed8] text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+              className="px-6 py-2.5 bg-[#1d4ed8] hover:bg-[#1e40af] text-white text-sm font-semibold rounded-xl shadow-sm transition-colors cursor-pointer"
             >
-              <Check className="w-3.5 h-3.5" />
-              <span>Save Changes</span>
+              Save Changes
             </button>
           </div>
         </form>
       </div>
     </div>
+  )
+}
+
+export default function AddMonthDataModal({
+  isOpen,
+  onClose,
+  chartTitle,
+  initialMonth,
+  currentData = [],
+  onSave,
+}) {
+  if (!isOpen) return null
+
+  return (
+    <ModalContent
+      onClose={onClose}
+      chartTitle={chartTitle}
+      initialMonth={initialMonth}
+      currentData={currentData}
+      onSave={onSave}
+    />
   )
 }

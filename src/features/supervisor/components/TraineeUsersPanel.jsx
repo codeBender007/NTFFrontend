@@ -11,7 +11,18 @@ import {
   FileText,
   Users,
   ShieldCheck,
+  ClipboardCheck,
+  X,
 } from "lucide-react";
+import { useToast } from "@/hooks/useToast.js";
+import PracticalEvaluation from "@/features/lms/components/PracticeEvaluationSheet.jsx";
+import {
+  PRACTICAL_EVALUATION_EVENT,
+  PRACTICAL_EVALUATION_STORAGE_KEY,
+  getPracticalEvaluationMap,
+  getTraineePracticalEvaluation,
+  saveTraineePracticalEvaluation,
+} from "@/features/supervisor/utils/practicalEvaluationStorage.js";
 import UserApi, { extractUsersArray } from "@/features/lms/services/UserApi.js";
 import QuestionPaperApi, {
   findCanonicalDayPaper,
@@ -151,7 +162,12 @@ export default function TraineeUsersPanel({
     3: getDefaultDayPaper("DAY_3"),
   }));
 
+  const { showSuccess } = useToast() || {};
   const [unlockMap, setUnlockMap] = useState(() => getTraineePaperUnlockMap());
+  const [evaluationMap, setEvaluationMap] = useState(() =>
+    getPracticalEvaluationMap()
+  );
+  const [activeEvaluationTrainee, setActiveEvaluationTrainee] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [lastActionSummary, setLastActionSummary] = useState(null);
@@ -167,18 +183,25 @@ export default function TraineeUsersPanel({
     }
   }, [daySlug, searchParams]);
 
-  // Listen to storage / cross-tab unlock state updates
+  // Listen to storage / cross-tab unlock & Day 3 evaluation state updates
   useEffect(() => {
     const syncMap = () => setUnlockMap(getTraineePaperUnlockMap());
+    const syncEvaluations = () =>
+      setEvaluationMap(getPracticalEvaluationMap());
     const handleStorage = (event) => {
       if (!event.key || event.key === TRAINEE_PAPER_UNLOCK_STORAGE_KEY) {
         syncMap();
       }
+      if (!event.key || event.key === PRACTICAL_EVALUATION_STORAGE_KEY) {
+        syncEvaluations();
+      }
     };
     window.addEventListener(TRAINEE_PAPER_UNLOCK_EVENT, syncMap);
+    window.addEventListener(PRACTICAL_EVALUATION_EVENT, syncEvaluations);
     window.addEventListener("storage", handleStorage);
     return () => {
       window.removeEventListener(TRAINEE_PAPER_UNLOCK_EVENT, syncMap);
+      window.removeEventListener(PRACTICAL_EVALUATION_EVENT, syncEvaluations);
       window.removeEventListener("storage", handleStorage);
     };
   }, []);
@@ -296,6 +319,17 @@ export default function TraineeUsersPanel({
     () => traineesByDay[activeDay] || [],
     [traineesByDay, activeDay]
   );
+
+  const isDay3 = activeDay === 3;
+
+  const day3SubmittedCount = useMemo(
+    () =>
+      dayTrainees.filter((t) =>
+        Boolean(getTraineePracticalEvaluation(t, evaluationMap))
+      ).length,
+    [dayTrainees, evaluationMap]
+  );
+  const day3PendingCount = Math.max(0, dayTrainees.length - day3SubmittedCount);
 
   const filteredDayTrainees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -481,9 +515,14 @@ export default function TraineeUsersPanel({
         {DAY_TABS.map((tab) => {
           const isActive = activeDay === tab.day;
           const listForTab = traineesByDay[tab.day] || [];
-          const tabUnlocked = listForTab.filter(
-            (t) => getTraineeDayUnlockState(t, tab.day, unlockMap).unlocked
-          ).length;
+          const tabCount =
+            tab.day === 3
+              ? listForTab.filter((t) =>
+                  Boolean(getTraineePracticalEvaluation(t, evaluationMap))
+                ).length
+              : listForTab.filter(
+                  (t) => getTraineeDayUnlockState(t, tab.day, unlockMap).unlocked
+                ).length;
 
           return (
             <button
@@ -528,9 +567,13 @@ export default function TraineeUsersPanel({
                       : "bg-emerald-50 text-emerald-700 border border-emerald-200"
                   }`}
                 >
-                  <Unlock className="w-2.5 h-2.5" />
+                  {tab.day === 3 ? (
+                    <ClipboardCheck className="w-2.5 h-2.5" />
+                  ) : (
+                    <Unlock className="w-2.5 h-2.5" />
+                  )}
                   <span>
-                    {tabUnlocked}/{listForTab.length}
+                    {tabCount}/{listForTab.length}
                   </span>
                 </span>
               </div>
@@ -539,33 +582,59 @@ export default function TraineeUsersPanel({
         })}
       </div>
 
-      {/* Selected Day Question Paper Summary Card */}
-      <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="h-10 w-10 rounded-lg bg-sky-50 border border-sky-200/80 flex items-center justify-center text-[#0284c7] shrink-0">
-            <FileText className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {activeTabMeta.label} Question Paper Access Control
-            </p>
-            <div className="flex items-center gap-2 flex-wrap mt-0.5">
-              <h3 className="text-sm font-bold text-slate-900 truncate">
-                {activeDayPaper?.title || `DOJO TEST PAPER - ${activeTabMeta.label.toUpperCase()}`}
-              </h3>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                {activeDayPaper?.totalQuestions ?? 0} Questions
-              </span>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {unlockedCount} Unlocked
-              </span>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                {lockedCount} Locked
-              </span>
+      {/* Selected Day Summary Card */}
+      {isDay3 ? (
+        <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-lg bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-700 shrink-0">
+              <ClipboardCheck className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Day 3 Practical Assessment
+              </p>
+              <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  Practical Evaluation Sheet (F19 / A.MD-02)
+                </h3>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  {day3SubmittedCount} Submitted
+                </span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  {day3PendingCount} Pending
+                </span>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-lg bg-sky-50 border border-sky-200/80 flex items-center justify-center text-[#0284c7] shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {activeTabMeta.label} Question Paper Access Control
+              </p>
+              <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  {activeDayPaper?.title || `DOJO TEST PAPER - ${activeTabMeta.label.toUpperCase()}`}
+                </h3>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                  {activeDayPaper?.totalQuestions ?? 0} Questions
+                </span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  {unlockedCount} Unlocked
+                </span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  {lockedCount} Locked
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation Banner */}
       {lastActionSummary && (
@@ -620,44 +689,46 @@ export default function TraineeUsersPanel({
             </div>
           </div>
 
-          {/* Bulk & Individual Unlock Controls */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              disabled={dayTrainees.length === 0 || lockedCount === 0}
-              onClick={handleUnlockAllInDay}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-3.5 text-xs font-semibold text-[#0284c7] transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <Unlock className="w-3.5 h-3.5" />
-              <span>
-                Unlock All {activeTabMeta.label} ({dayTrainees.length})
-              </span>
-            </button>
-
-            {selectedUnlockedCount > 0 && (
+          {/* Bulk & Individual Unlock Controls (Day 1 & Day 2 only) */}
+          {!isDay3 && (
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={handleLockSelected}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 text-xs font-semibold text-rose-700 transition cursor-pointer"
+                disabled={dayTrainees.length === 0 || lockedCount === 0}
+                onClick={handleUnlockAllInDay}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-3.5 text-xs font-semibold text-[#0284c7] transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Lock Paper ({selectedUnlockedCount})</span>
+                <Unlock className="w-3.5 h-3.5" />
+                <span>
+                  Unlock All {activeTabMeta.label} ({dayTrainees.length})
+                </span>
               </button>
-            )}
 
-            <button
-              type="button"
-              disabled={selectedKeys.size === 0}
-              onClick={handleUnlockSelected}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 text-xs font-semibold text-white shadow-xs transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <Unlock className="w-3.5 h-3.5" />
-              <span>
-                Unlock Paper
-                {selectedKeys.size > 0 ? ` (${selectedKeys.size})` : ""}
-              </span>
-            </button>
-          </div>
+              {selectedUnlockedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleLockSelected}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 text-xs font-semibold text-rose-700 transition cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Lock Paper ({selectedUnlockedCount})</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={selectedKeys.size === 0}
+                onClick={handleUnlockSelected}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 text-xs font-semibold text-white shadow-xs transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>
+                  Unlock Paper
+                  {selectedKeys.size > 0 ? ` (${selectedKeys.size})` : ""}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Table */}
@@ -665,16 +736,18 @@ export default function TraineeUsersPanel({
           <table className="w-full min-w-[820px] border-collapse">
             <thead>
               <tr className="bg-[#0b295c] text-white">
-                <th className="w-12 px-4 py-2.5 text-center border-r border-[#153e7e]">
-                  <input
-                    type="checkbox"
-                    checked={allFilteredSelected}
-                    onChange={toggleSelectAll}
-                    disabled={filteredDayTrainees.length === 0}
-                    title={`Select All ${activeTabMeta.label} Trainees`}
-                    className="h-4 w-4 rounded accent-sky-400 cursor-pointer"
-                  />
-                </th>
+                {!isDay3 && (
+                  <th className="w-12 px-4 py-2.5 text-center border-r border-[#153e7e]">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAll}
+                      disabled={filteredDayTrainees.length === 0}
+                      title={`Select All ${activeTabMeta.label} Trainees`}
+                      className="h-4 w-4 rounded accent-sky-400 cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider border-r border-[#153e7e]">
                   Trainee ID
                 </th>
@@ -688,7 +761,7 @@ export default function TraineeUsersPanel({
                   Joining Date
                 </th>
                 <th className="px-4 py-2.5 text-center text-[11px] font-semibold uppercase tracking-wider">
-                  Paper Status
+                  {isDay3 ? "Practical Evaluation" : "Paper Status"}
                 </th>
               </tr>
             </thead>
@@ -767,30 +840,40 @@ export default function TraineeUsersPanel({
                   );
                   const isUnlocked = unlockState.unlocked;
 
+                  const evalRecord = isDay3
+                    ? getTraineePracticalEvaluation(trainee, evaluationMap)
+                    : null;
+
                   return (
                     <tr
                       key={rowKey}
-                      onClick={() => toggleSelectOne(trainee, idx)}
-                      className={`border-b border-slate-100 transition cursor-pointer ${
-                        isChecked
+                      onClick={() => {
+                        if (!isDay3) toggleSelectOne(trainee, idx);
+                      }}
+                      className={`border-b border-slate-100 transition ${
+                        !isDay3 ? "cursor-pointer" : ""
+                      } ${
+                        !isDay3 && isChecked
                           ? "bg-sky-50/70"
                           : idx % 2 === 1
                             ? "bg-slate-50/40 hover:bg-slate-50"
                             : "bg-white hover:bg-slate-50"
                       }`}
                     >
-                      <td
-                        className="px-4 py-3 text-center border-r border-slate-100"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleSelectOne(trainee, idx)}
-                          aria-label={`Select ${trainee.empName || traineeId}`}
-                          className="h-4 w-4 rounded accent-[#0b295c] cursor-pointer"
-                        />
-                      </td>
+                      {!isDay3 && (
+                        <td
+                          className="px-4 py-3 text-center border-r border-slate-100"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectOne(trainee, idx)}
+                            aria-label={`Select ${trainee.empName || traineeId}`}
+                            className="h-4 w-4 rounded accent-[#0b295c] cursor-pointer"
+                          />
+                        </td>
+                      )}
 
                       <td className="px-4 py-3 border-r border-slate-100 whitespace-nowrap">
                         <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-xs font-semibold">
@@ -837,49 +920,84 @@ export default function TraineeUsersPanel({
                         className="px-4 py-3 text-center whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="inline-flex items-center justify-center gap-2">
-                          {isUnlocked ? (
-                            <span
-                              title={
-                                unlockState.unlockedBy
-                                  ? `Unlocked by ${unlockState.unlockedBy}`
-                                  : "Paper unlocked"
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            >
-                              <Unlock className="w-3 h-3" />
-                              <span>Unlocked</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                              <Lock className="w-3 h-3" />
-                              <span>Locked</span>
-                            </span>
-                          )}
+                        {isDay3 ? (
+                          <div className="inline-flex items-center justify-center gap-2">
+                            {evalRecord ? (
+                              <span
+                                title={
+                                  evalRecord.submittedAt
+                                    ? `Submitted on ${new Date(evalRecord.submittedAt).toLocaleString()}`
+                                    : "Practical evaluation submitted"
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Submitted</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                <ClipboardCheck className="w-3 h-3" />
+                                <span>Pending</span>
+                              </span>
+                            )}
 
-                          <button
-                            type="button"
-                            onClick={(e) =>
-                              handleToggleSingleTraineeLock(
-                                e,
-                                trainee,
+                            <button
+                              type="button"
+                              onClick={() => setActiveEvaluationTrainee(trainee)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                                evalRecord
+                                  ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300"
+                                  : "border-sky-200 bg-sky-50 text-[#0284c7] hover:bg-sky-100"
+                              }`}
+                            >
+                              {evalRecord ? "View / Edit" : "Fill Evaluation"}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center justify-center gap-2">
+                            {isUnlocked ? (
+                              <span
+                                title={
+                                  unlockState.unlockedBy
+                                    ? `Unlocked by ${unlockState.unlockedBy}`
+                                    : "Paper unlocked"
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              >
+                                <Unlock className="w-3 h-3" />
+                                <span>Unlocked</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                <Lock className="w-3 h-3" />
+                                <span>Locked</span>
+                              </span>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={(e) =>
+                                handleToggleSingleTraineeLock(
+                                  e,
+                                  trainee,
+                                  isUnlocked
+                                )
+                              }
+                              title={
                                 isUnlocked
-                              )
-                            }
-                            title={
-                              isUnlocked
-                                ? `Lock Day ${activeDay} paper for ${trainee.empName || traineeId}`
-                                : `Unlock Day ${activeDay} paper for ${trainee.empName || traineeId}`
-                            }
-                            className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
-                              isUnlocked
-                                ? "border-slate-200 bg-white text-slate-500 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50"
-                                : "border-sky-200 bg-sky-50 text-[#0284c7] hover:bg-sky-100"
-                            }`}
-                          >
-                            {isUnlocked ? "Lock" : "Unlock"}
-                          </button>
-                        </div>
+                                  ? `Lock Day ${activeDay} paper for ${trainee.empName || traineeId}`
+                                  : `Unlock Day ${activeDay} paper for ${trainee.empName || traineeId}`
+                              }
+                              className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                                isUnlocked
+                                  ? "border-slate-200 bg-white text-slate-500 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50"
+                                  : "border-sky-200 bg-sky-50 text-[#0284c7] hover:bg-sky-100"
+                              }`}
+                            >
+                              {isUnlocked ? "Lock" : "Unlock"}
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -888,6 +1006,98 @@ export default function TraineeUsersPanel({
           </table>
         </div>
       </div>
+
+      {/* Day 3 Practical Evaluation Sheet Modal */}
+      {activeEvaluationTrainee && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setActiveEvaluationTrainee(null)}
+        >
+          <div
+            className="relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Day 3 Practical Evaluation Sheet
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  {activeEvaluationTrainee.empName ||
+                    activeEvaluationTrainee.name ||
+                    "Trainee"}{" "}
+                  <span className="text-xs font-medium text-slate-500">
+                    ({resolveTraineeId(activeEvaluationTrainee)})
+                  </span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveEvaluationTrainee(null)}
+                aria-label="Close Practical Evaluation Sheet"
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 sm:p-6">
+              {(() => {
+                const existingEval = getTraineePracticalEvaluation(
+                  activeEvaluationTrainee,
+                  evaluationMap
+                );
+                const defaultDetails = existingEval?.details || {
+                  name:
+                    activeEvaluationTrainee.empName ||
+                    activeEvaluationTrainee.name ||
+                    "",
+                  date: new Date().toISOString().slice(0, 10),
+                  type: "Day 3",
+                  partName: "",
+                  processName: "",
+                };
+
+                return (
+                  <PracticalEvaluation
+                    key={resolveTraineeId(activeEvaluationTrainee)}
+                    initialDetails={defaultDetails}
+                    initialRows={existingEval?.rows || null}
+                    submittedMeta={existingEval}
+                    submitLabel={
+                      existingEval ? "Update Evaluation" : "Submit Evaluation"
+                    }
+                    onCancel={() => setActiveEvaluationTrainee(null)}
+                    onSubmit={(payload) => {
+                      const nextMap = saveTraineePracticalEvaluation(
+                        activeEvaluationTrainee,
+                        payload,
+                        "Supervisor"
+                      );
+                      setEvaluationMap(nextMap);
+                      const traineeName =
+                        activeEvaluationTrainee.empName ||
+                        activeEvaluationTrainee.name ||
+                        resolveTraineeId(activeEvaluationTrainee);
+                      const actionVerb = existingEval ? "updated" : "submitted";
+                      setLastActionSummary({
+                        type: "success",
+                        message: `Day 3 Practical Evaluation ${actionVerb} for ${traineeName}.`,
+                      });
+                      if (typeof showSuccess === "function") {
+                        showSuccess(
+                          `Practical Evaluation ${actionVerb} for ${traineeName}.`
+                        );
+                      }
+                      setActiveEvaluationTrainee(null);
+                    }}
+                  />
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

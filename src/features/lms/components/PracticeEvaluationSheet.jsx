@@ -1,6 +1,7 @@
 import { useState } from "react";
 import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
 import PrintOutlinedIcon from "@mui/icons-material/PrintOutlined";
+import { CheckCircle2 } from "lucide-react";
 import logo from "../../../assets/images/NTF_logo_black.png";
 
 const EMPTY_ROW = {
@@ -9,23 +10,45 @@ const EMPTY_ROW = {
   status: "",
 };
 
-const PracticalEvaluation = () => {
+const createDefaultRows = () => Array.from({ length: 10 }, () => ({ ...EMPTY_ROW }));
+
+const normalizeRows = (initialRows) => {
+  if (!Array.isArray(initialRows) || initialRows.length === 0) {
+    return createDefaultRows();
+  }
+  return initialRows.map((row) => ({
+    tactTime: row?.tactTime ?? "",
+    actualTime: row?.actualTime ?? "",
+    status: row?.status ?? "",
+  }));
+};
+
+const normalizeDetails = (initialDetails) => ({
+  name: initialDetails?.name ?? "",
+  date: initialDetails?.date ?? "",
+  type: initialDetails?.type ?? "",
+  partName: initialDetails?.partName ?? "",
+  processName: initialDetails?.processName ?? "",
+});
+
+const PracticalEvaluation = ({
+  initialDetails = null,
+  initialRows = null,
+  onSubmit = null,
+  onCancel = null,
+  submittedMeta = null,
+  submitLabel = "Submit Evaluation",
+}) => {
   // Evaluation rows
-  const [rows, setRows] = useState(
-    Array.from({ length: 10 }, () => ({ ...EMPTY_ROW })),
-  );
+  const [rows, setRows] = useState(() => normalizeRows(initialRows));
 
   // Sheet information
-  const [details, setDetails] = useState({
-    name: "",
-    date: "",
-    type: "",
-    partName: "",
-    processName: "",
-  });
+  const [details, setDetails] = useState(() => normalizeDetails(initialDetails));
+  const [validationError, setValidationError] = useState("");
 
   // Change sheet details
   const handleDetailChange = (field) => (event) => {
+    if (validationError) setValidationError("");
     setDetails({
       ...details,
       [field]: event.target.value,
@@ -34,10 +57,10 @@ const PracticalEvaluation = () => {
 
   // Change evaluation row
   const handleRowChange = (index, field) => (event) => {
-    const updatedRows = [...rows];
-
-    updatedRows[index][field] = event.target.value;
-
+    if (validationError) setValidationError("");
+    const updatedRows = rows.map((row, i) =>
+      i === index ? { ...row, [field]: event.target.value } : row,
+    );
     setRows(updatedRows);
   };
 
@@ -46,28 +69,126 @@ const PracticalEvaluation = () => {
     setRows([...rows, { ...EMPTY_ROW }]);
   };
 
+  const handleSubmit = () => {
+    if (typeof onSubmit !== "function") return;
+
+    if (!details.name.trim()) {
+      setValidationError("Please enter the trainee Name before submitting.");
+      return;
+    }
+    if (!details.date.trim()) {
+      setValidationError("Please enter the evaluation Date before submitting.");
+      return;
+    }
+    if (!details.partName.trim()) {
+      setValidationError("Please enter the Part Name before submitting.");
+      return;
+    }
+    if (!details.processName.trim()) {
+      setValidationError("Please enter the Process Name before submitting.");
+      return;
+    }
+
+    const completedRows = rows.filter(
+      (r) => r.tactTime.trim() && r.actualTime.trim() && (r.status === "OK" || r.status === "NG"),
+    );
+
+    const partialRowIndex = rows.findIndex((r) => {
+      const hasAny = Boolean(r.tactTime.trim() || r.actualTime.trim() || r.status);
+      const hasAll = Boolean(
+        r.tactTime.trim() && r.actualTime.trim() && (r.status === "OK" || r.status === "NG"),
+      );
+      return hasAny && !hasAll;
+    });
+
+    if (partialRowIndex !== -1) {
+      setValidationError(
+        `Row ${partialRowIndex + 1} is incomplete. Please fill Tact Time, Actual Time, and select OK or NG.`,
+      );
+      return;
+    }
+
+    if (completedRows.length === 0) {
+      setValidationError(
+        "Please complete at least one evaluation row (Tact Time, Actual Time, and OK/NG status).",
+      );
+      return;
+    }
+
+    setValidationError("");
+    onSubmit({
+      details: {
+        ...details,
+        name: details.name.trim(),
+        date: details.date.trim(),
+        type: details.type.trim(),
+        partName: details.partName.trim(),
+        processName: details.processName.trim(),
+      },
+      rows,
+    });
+  };
+
   return (
     <>
-      {/* PRINT BUTTON + ADD BUTTON */}
-      <div className="mb-4 flex items-center justify-end gap-2 print:hidden">
-        <button
-          type="button"
-          onClick={addRow}
-          className="flex cursor-pointer items-center gap-2 border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
-        >
-          <AddOutlinedIcon sx={{ fontSize: 18 }} />
-          Add Row
-        </button>
+      {/* ACTION BAR */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div className="flex items-center gap-2">
+          {submittedMeta?.submittedAt ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+              <CheckCircle2 className="h-4 w-4" />
+              Submitted on {new Date(submittedMeta.submittedAt).toLocaleString()}
+            </span>
+          ) : null}
+        </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="flex cursor-pointer items-center gap-2 bg-[#0f172a] px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-black"
-        >
-          <PrintOutlinedIcon sx={{ fontSize: 18 }} />
-          Print
-        </button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={addRow}
+            className="flex cursor-pointer items-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
+          >
+            <AddOutlinedIcon sx={{ fontSize: 18 }} />
+            Add Row
+          </button>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="flex cursor-pointer items-center gap-2 rounded-md bg-[#0f172a] px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-black"
+          >
+            <PrintOutlinedIcon sx={{ fontSize: 18 }} />
+            Print
+          </button>
+
+          {typeof onCancel === "function" ? (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="flex cursor-pointer items-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+          ) : null}
+
+          {typeof onSubmit === "function" ? (
+            <button
+              type="button"
+              onClick={handleSubmit}
+              className="flex cursor-pointer items-center gap-2 rounded-md bg-[#0284c7] px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#0369a1]"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {submitLabel}
+            </button>
+          ) : null}
+        </div>
       </div>
+
+      {validationError ? (
+        <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-medium text-rose-700 print:hidden">
+          {validationError}
+        </div>
+      ) : null}
 
       {/* MAIN SHEET */}
       <div className="w-full bg-white p-4 text-black shadow-xs sm:p-6 print:p-0 print:shadow-none">

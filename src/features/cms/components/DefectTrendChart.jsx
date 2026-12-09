@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Pencil } from 'lucide-react'
 
 export default function DefectTrendChart({
   title,
@@ -9,6 +9,7 @@ export default function DefectTrendChart({
   months = [],
   data = [], // [{ month: 'Apr-25', target: 0, actual: null }, ...]
   onAddDataClick,
+  actionLabel = 'Add Month Data',
   defaultMaxY = 6.0,
   stepY = 0.5,
 }) {
@@ -90,9 +91,8 @@ export default function DefectTrendChart({
   // Soft gradient area under target line
   const targetAreaPath =
     targetPoints.length > 0
-      ? `${targetPath} L ${targetPoints[targetPoints.length - 1].x} ${
-          padding.top + chartHeight
-        } L ${targetPoints[0].x} ${padding.top + chartHeight} Z`
+      ? `${targetPath} L ${targetPoints[targetPoints.length - 1].x} ${padding.top + chartHeight
+      } L ${targetPoints[0].x} ${padding.top + chartHeight} Z`
       : ''
 
   // Layout percentage calculations to synchronize SVG and HTML table
@@ -121,11 +121,11 @@ export default function DefectTrendChart({
 
         <button
           type="button"
-          onClick={onAddDataClick}
+          onClick={() => onAddDataClick?.()}
           className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-[#0047AB] hover:bg-[#003882] text-white text-xs font-semibold rounded-lg shadow-2xs transition-colors cursor-pointer"
         >
-          <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
-          <span>Add Month Data</span>
+          <Pencil className="w-3.5 h-3.5 stroke-[2.2]" />
+          <span>{actionLabel}</span>
         </button>
       </div>
 
@@ -240,6 +240,7 @@ export default function DefectTrendChart({
                     key={`bar-${item.month}`}
                     className="cursor-pointer transition-opacity duration-150"
                     onMouseEnter={() => setHoveredIndex(idx)}
+                    onClick={() => onAddDataClick?.(item.month)}
                   >
                     {/* The Bar with rounded top */}
                     <rect
@@ -254,28 +255,32 @@ export default function DefectTrendChart({
                     />
 
                     {/* Value Badge above the bar */}
-                    {actualVal > 0 && (
-                      <g>
-                        <rect
-                          x={getColCenterX(idx) - 10}
-                          y={y - 19}
-                          width={20}
-                          height={15}
-                          rx="4"
-                          fill={badgeColor}
-                        />
-                        <text
-                          x={getColCenterX(idx)}
-                          y={y - 8}
-                          textAnchor="middle"
-                          fill="#ffffff"
-                          fontSize="9.5"
-                          fontWeight="bold"
-                        >
-                          {actualVal}
-                        </text>
-                      </g>
-                    )}
+                    {actualVal > 0 && (() => {
+                      const labelStr = String(actualVal)
+                      const badgeWidth = Math.max(22, labelStr.length * 6.5 + 8)
+                      return (
+                        <g>
+                          <rect
+                            x={getColCenterX(idx) - badgeWidth / 2}
+                            y={y - 19}
+                            width={badgeWidth}
+                            height={15}
+                            rx="4"
+                            fill={badgeColor}
+                          />
+                          <text
+                            x={getColCenterX(idx)}
+                            y={y - 8}
+                            textAnchor="middle"
+                            fill="#ffffff"
+                            fontSize="9.5"
+                            fontWeight="bold"
+                          >
+                            {labelStr}
+                          </text>
+                        </g>
+                      )
+                    })()}
                   </g>
                 )
               })}
@@ -296,6 +301,7 @@ export default function DefectTrendChart({
                   key={`dot-${pt.month}`}
                   className="cursor-pointer"
                   onMouseEnter={() => setHoveredIndex(idx)}
+                  onClick={() => onAddDataClick?.(pt.month)}
                 >
                   <circle
                     cx={pt.x}
@@ -389,11 +395,10 @@ export default function DefectTrendChart({
                   >
                     {hasVal ? (
                       <span
-                        className={`inline-block px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                          isOver
+                        className={`inline-block px-1.5 py-0.5 rounded text-[11px] font-bold ${isOver
                             ? 'bg-rose-50 text-rose-700 border border-rose-200/60'
                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
-                        }`}
+                          }`}
                       >
                         {d.actual}
                       </span>
