@@ -9,7 +9,7 @@ import {
 import KPICards from "../../../components/KPICards.jsx";
 import TraineeEmployees from "../components/TraineeEmployees.jsx";
 
-const TraineeEmployeesPage = () => {
+const TraineeEmployeesPage = ({ enableTrainerControls = false }) => {
   const [trainees, setTrainees] = useState([]);
 
   const inProgressCount = trainees.filter(
@@ -76,7 +76,11 @@ const TraineeEmployeesPage = () => {
       />
 
       {/* TABLE */}
-      <TraineeEmployees trainees={trainees} setTrainees={setTrainees} />
+      <TraineeEmployees
+        trainees={trainees}
+        setTrainees={setTrainees}
+        enableTrainerControls={enableTrainerControls}
+      />
     </div>
   );
 };

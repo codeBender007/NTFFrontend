@@ -1,26 +1,31 @@
-import React, { useState } from 'react'
-import { ChevronDown, AlertOctagon, ShieldAlert } from 'lucide-react'
-import DefectTrendChart from '../components/DefectTrendChart.jsx'
-import AddMonthDataModal from '../components/AddMonthDataModal.jsx'
-import { useCmsGraphData } from '../utils/cmsStorage.js'
+import React, { useState } from "react";
+import { ChevronDown, AlertOctagon, ShieldAlert, RefreshCw, AlertCircle } from "lucide-react";
+import DefectTrendChart from "../components/DefectTrendChart.jsx";
+import AddMonthDataModal from "../components/AddMonthDataModal.jsx";
+import { useCmsCategoryMetrics } from "../utils/cmsStorage.js";
 
 export default function TotalDefects() {
-  const [financialYear, setFinancialYear] = useState('2025-26')
+  const [financialYear, setFinancialYear] = useState("2025-26");
 
-  const { data: inHouseData, updateMonthEntry: updateInHouse } = useCmsGraphData(
-    'total-inhouse',
-    financialYear
-  )
-  const { data: customerComplaintsData, updateMonthEntry: updateComplaints } = useCmsGraphData(
-    'total-complaints',
-    financialYear
-  )
+  const {
+    inHouseData,
+    customerComplaintsData,
+    financialYears,
+    summaryBreakdown,
+    loading,
+    error,
+    refresh,
+    saveMonthMetric,
+    deleteMonthMetric,
+  } = useCmsCategoryMetrics("TOTAL_DEFECTS", financialYear, setFinancialYear);
 
   // Dedicated modal state for Graph 3 (In House Rejection)
-  const [inHouseModal, setInHouseModal] = useState({ isOpen: false, initialMonth: null })
+  const [inHouseModal, setInHouseModal] = useState({ isOpen: false, initialMonth: null });
 
   // Dedicated modal state for Graph 4 (Customer Complaints)
-  const [complaintsModal, setComplaintsModal] = useState({ isOpen: false, initialMonth: null })
+  const [complaintsModal, setComplaintsModal] = useState({ isOpen: false, initialMonth: null });
+
+  const fyOptions = financialYears.length > 0 ? financialYears : [financialYear];
 
   return (
     <div className="w-full space-y-4 animate-in fade-in duration-200">
@@ -31,24 +36,86 @@ export default function TotalDefects() {
             Total Defects
           </h2>
         </div>
+
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={loading}
+          className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+          <span>{loading ? "Loading..." : "Refresh"}</span>
+        </button>
       </div>
 
-      {/* Financial Year Selector Filter */}
-      <div className="flex items-center space-x-2">
-        <span className="text-xs font-semibold text-slate-700">Financial Year:</span>
-        <div className="relative">
-          <select
-            value={financialYear}
-            onChange={(e) => setFinancialYear(e.target.value)}
-            className="appearance-none bg-white border border-slate-300 hover:border-slate-400 rounded-lg pl-3 pr-8 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs outline-none focus:border-[#0047AB] focus:ring-1 focus:ring-[#0047AB] cursor-pointer"
-          >
-            <option value="2025-26">2025-26</option>
-            <option value="2024-25">2024-25</option>
-            <option value="2023-24">2023-24</option>
-          </select>
-          <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      {/* Financial Year Selector Filter & Summary */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center space-x-2">
+          <span className="text-xs font-semibold text-slate-700">Financial Year:</span>
+          <div className="relative">
+            <select
+              value={financialYear}
+              onChange={(e) => setFinancialYear(e.target.value)}
+              disabled={loading}
+              className="appearance-none bg-white border border-slate-300 hover:border-slate-400 rounded-lg pl-3 pr-8 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs outline-none focus:border-[#0047AB] focus:ring-1 focus:ring-[#0047AB] cursor-pointer disabled:opacity-60"
+            >
+              {fyOptions.map((fy) => (
+                <option key={fy} value={fy}>
+                  {fy}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
         </div>
+
+        {summaryBreakdown.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {summaryBreakdown.map((item) => (
+              <div
+                key={`${item.defectCategory}-${item.defectType}`}
+                className="bg-white border border-slate-200/80 rounded-lg px-3 py-1.5 text-[11px] text-slate-600 shadow-2xs flex items-center gap-2"
+              >
+                <span className="font-bold text-slate-800">
+                  {item.defectType === "IN_HOUSE_REJECTION"
+                    ? "In House"
+                    : "Complaints"}
+                  :
+                </span>
+                <span>
+                  Actual <strong>{item.totalActual}</strong> / Target{" "}
+                  <strong>{item.totalTarget}</strong>
+                </span>
+                <span className="text-emerald-700 font-semibold">
+                  ({item.monthsWithinTarget} safe)
+                </span>
+                {item.monthsAboveTarget > 0 && (
+                  <span className="text-rose-600 font-semibold">
+                    ({item.monthsAboveTarget} above)
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* API Error Alert */}
+      {error && (
+        <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={refresh}
+            className="px-3 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-semibold cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* 2-Column Defect Tracking Cards Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 pb-6">
@@ -90,7 +157,8 @@ export default function TotalDefects() {
         chartTitle="In House Rejection"
         initialMonth={inHouseModal.initialMonth}
         currentData={inHouseData}
-        onSave={updateInHouse}
+        onSave={(entry) => saveMonthMetric("IN_HOUSE_REJECTION", entry)}
+        onDelete={deleteMonthMetric}
       />
 
       {/* Popup Modal 4: Customer Complaints */}
@@ -100,8 +168,9 @@ export default function TotalDefects() {
         chartTitle="Customer Complaints"
         initialMonth={complaintsModal.initialMonth}
         currentData={customerComplaintsData}
-        onSave={updateComplaints}
+        onSave={(entry) => saveMonthMetric("CUSTOMER_COMPLAINTS", entry)}
+        onDelete={deleteMonthMetric}
       />
     </div>
-  )
+  );
 }

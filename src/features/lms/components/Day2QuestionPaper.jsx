@@ -13,6 +13,11 @@ import {
   getDefaultDayPaper,
   buildSeedPayloadForDayPaper,
 } from "../utils/defaultDayPapers";
+import {
+  DOJO_DAY_PAPERS_STORAGE_KEY,
+  DOJO_DAY_PAPER_EVENT,
+  getStoredDojoDayPaper,
+} from "@/features/dojoTrainer/utils/dojoDayPapersStorage.js";
 
 const ALPHABET = ["a", "b", "c", "d", "e", "f"];
 const PAGE_WIDTH = 1000;
@@ -34,6 +39,8 @@ const Day2QuestionPaper = ({
   readOnly = false,
   initialInfo = {},
   submission = null,
+  submitLabel = "Submit",
+  submitRef = null,
 } = {}) => {
   const isViewMode = Boolean(isAlreadySubmitted || readOnly);
 
@@ -64,6 +71,16 @@ const Day2QuestionPaper = ({
         setLoadingPaper(false);
         setPaperError(null);
         return;
+      }
+
+      if (paperId == null) {
+        const localOverride = getStoredDojoDayPaper("DAY_2");
+        if (localOverride) {
+          setPaper(localOverride);
+          setLoadingPaper(false);
+          setPaperError(null);
+          return;
+        }
       }
 
       setLoadingPaper(true);
@@ -114,7 +131,19 @@ const Day2QuestionPaper = ({
   useEffect(() => {
     const controller = new AbortController();
     fetchDay2Paper(controller.signal);
-    return () => controller.abort();
+    const handleSync = () => fetchDay2Paper();
+    const handleStorage = (e) => {
+      if (e.key === DOJO_DAY_PAPERS_STORAGE_KEY) {
+        fetchDay2Paper();
+      }
+    };
+    window.addEventListener(DOJO_DAY_PAPER_EVENT, handleSync);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      controller.abort();
+      window.removeEventListener(DOJO_DAY_PAPER_EVENT, handleSync);
+      window.removeEventListener("storage", handleStorage);
+    };
   }, [fetchDay2Paper]);
 
   useEffect(() => {
@@ -277,6 +306,12 @@ const Day2QuestionPaper = ({
       setSubmitting(false);
     }
   };
+
+  useEffect(() => {
+    if (submitRef) {
+      submitRef.current = handleSubmit;
+    }
+  });
 
   const Question = ({ number }) => {
     const question = questionsByNumber[number];
@@ -688,7 +723,7 @@ const Day2QuestionPaper = ({
                 <span>Submitting...</span>
               </>
             ) : (
-              <span>Submit</span>
+              <span>{submitLabel}</span>
             )}
           </button>
         </div>

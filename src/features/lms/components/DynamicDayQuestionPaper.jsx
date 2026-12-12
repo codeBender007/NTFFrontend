@@ -14,6 +14,11 @@ import {
   getDefaultDayPaper,
   buildSeedPayloadForDayPaper,
 } from "../utils/defaultDayPapers";
+import {
+  DOJO_DAY_PAPERS_STORAGE_KEY,
+  DOJO_DAY_PAPER_EVENT,
+  getStoredDojoDayPaper,
+} from "@/features/dojoTrainer/utils/dojoDayPapersStorage.js";
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz";
 const PAGE_WIDTH = 1000;
@@ -60,6 +65,8 @@ const DynamicDayQuestionPaper = ({
   readOnly = false,
   initialInfo = {},
   submission = null,
+  submitLabel = "Submit",
+  submitRef = null,
 } = {}) => {
   const canonicalDayType = normalizeDayType(dayType);
   const dayLabel =
@@ -101,6 +108,16 @@ const DynamicDayQuestionPaper = ({
         setLoadingPaper(false);
         setPaperError(null);
         return;
+      }
+
+      if (paperId == null) {
+        const localOverride = getStoredDojoDayPaper(canonicalDayType);
+        if (localOverride) {
+          setPaper(localOverride);
+          setLoadingPaper(false);
+          setPaperError(null);
+          return;
+        }
       }
 
       setLoadingPaper(true);
@@ -179,7 +196,19 @@ const DynamicDayQuestionPaper = ({
         fetchPaperFromApi(controller.signal);
       }
     });
-    return () => controller.abort();
+    const handleSync = () => fetchPaperFromApi();
+    const handleStorage = (e) => {
+      if (e.key === DOJO_DAY_PAPERS_STORAGE_KEY) {
+        fetchPaperFromApi();
+      }
+    };
+    window.addEventListener(DOJO_DAY_PAPER_EVENT, handleSync);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      controller.abort();
+      window.removeEventListener(DOJO_DAY_PAPER_EVENT, handleSync);
+      window.removeEventListener("storage", handleStorage);
+    };
   }, [fetchPaperFromApi]);
 
   useEffect(() => {
@@ -372,6 +401,12 @@ const DynamicDayQuestionPaper = ({
   const goToPage = (index) => {
     setPageIndex(Math.max(0, Math.min(totalPages - 1, index)));
   };
+
+  useEffect(() => {
+    if (submitRef) {
+      submitRef.current = handleSubmit;
+    }
+  });
 
   if (loadingPaper) {
     return (
@@ -804,7 +839,7 @@ const DynamicDayQuestionPaper = ({
                 <span>Submitting...</span>
               </>
             ) : (
-              <span>Submit</span>
+              <span>{submitLabel}</span>
             )}
           </button>
         </div>

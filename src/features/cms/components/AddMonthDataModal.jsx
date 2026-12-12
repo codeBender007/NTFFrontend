@@ -1,99 +1,131 @@
-import React, { useState, useEffect } from 'react'
-import { X } from 'lucide-react'
-import { chartMonthToInputValue, inputValueToChartMonth } from '../utils/cmsStorage.js'
+import React, { useState, useEffect } from "react";
+import { X, Loader2, Trash2 } from "lucide-react";
+import { chartMonthToInputValue, inputValueToChartMonth } from "../utils/cmsStorage.js";
+import { getCmsApiErrorMessage } from "../services/CmsApi.js";
 
 function getInitialValues(initialMonth, currentData) {
-  const defaultChartMonth = initialMonth || currentData[0]?.month || 'Apr-25'
-  const existing = currentData.find((d) => d.month === defaultChartMonth)
+  const defaultChartMonth = initialMonth || currentData[0]?.month || "Apr-25";
+  const existing = currentData.find((d) => d.month === defaultChartMonth);
   return {
     monthInput: chartMonthToInputValue(defaultChartMonth),
     targetVal:
       existing && existing.target !== null && existing.target !== undefined
         ? String(existing.target)
-        : '0',
+        : "0",
     actualVal:
       existing && existing.actual !== null && existing.actual !== undefined
         ? String(existing.actual)
-        : '',
-  }
+        : "",
+  };
 }
 
-function ModalContent({ onClose, chartTitle, initialMonth, currentData, onSave }) {
-  const initial = getInitialValues(initialMonth, currentData)
-  const [monthInput, setMonthInput] = useState(initial.monthInput)
-  const [actualVal, setActualVal] = useState(initial.actualVal)
-  const [targetVal, setTargetVal] = useState(initial.targetVal)
-  const [errorMsg, setErrorMsg] = useState('')
+function ModalContent({ onClose, chartTitle, initialMonth, currentData, onSave, onDelete }) {
+  const initial = getInitialValues(initialMonth, currentData);
+  const [monthInput, setMonthInput] = useState(initial.monthInput);
+  const [actualVal, setActualVal] = useState(initial.actualVal);
+  const [targetVal, setTargetVal] = useState(initial.targetVal);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const selectedChartMonth = inputValueToChartMonth(monthInput);
+  const existingEntry = selectedChartMonth
+    ? currentData.find((d) => d.month === selectedChartMonth)
+    : null;
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+      if (e.key === "Escape" && !isSubmitting) onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, isSubmitting]);
 
   const handleMonthChange = (nextInputVal) => {
-    setMonthInput(nextInputVal)
-    setErrorMsg('')
-    const chartMonth = inputValueToChartMonth(nextInputVal)
+    setMonthInput(nextInputVal);
+    setErrorMsg("");
+    const chartMonth = inputValueToChartMonth(nextInputVal);
     if (chartMonth) {
-      const existing = currentData.find((d) => d.month === chartMonth)
+      const existing = currentData.find((d) => d.month === chartMonth);
       setTargetVal(
         existing && existing.target !== null && existing.target !== undefined
           ? String(existing.target)
-          : '0'
-      )
+          : "0"
+      );
       setActualVal(
         existing && existing.actual !== null && existing.actual !== undefined
           ? String(existing.actual)
-          : ''
-      )
+          : ""
+      );
     }
-  }
+  };
 
-  const handleSubmit = (e) => {
-    e.preventDefault()
-    const chartMonth = inputValueToChartMonth(monthInput)
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const chartMonth = inputValueToChartMonth(monthInput);
     if (!chartMonth) {
-      setErrorMsg('Please select a valid Month & Year.')
-      return
+      setErrorMsg("Please select a valid Month & Year.");
+      return;
     }
 
-    const trimmedActual = actualVal.trim()
-    let parsedActual = null
-    if (trimmedActual !== '') {
-      const num = Number(trimmedActual)
+    const trimmedActual = actualVal.trim();
+    let parsedActual = null;
+    if (trimmedActual !== "") {
+      const num = Number(trimmedActual);
       if (!Number.isFinite(num) || num < 0) {
-        setErrorMsg('Actual Defects Value must be a non-negative number.')
-        return
+        setErrorMsg("Actual Defects Value must be a non-negative number.");
+        return;
       }
-      parsedActual = num
+      parsedActual = num;
     }
 
-    const trimmedTarget = targetVal.trim()
-    let parsedTarget = 0
-    if (trimmedTarget !== '') {
-      const num = Number(trimmedTarget)
+    const trimmedTarget = targetVal.trim();
+    let parsedTarget = 0;
+    if (trimmedTarget !== "") {
+      const num = Number(trimmedTarget);
       if (!Number.isFinite(num) || num < 0) {
-        setErrorMsg('Target for this Month must be a non-negative number.')
-        return
+        setErrorMsg("Target for this Month must be a non-negative number.");
+        return;
       }
-      parsedTarget = num
+      parsedTarget = num;
     }
 
-    onSave({
-      month: chartMonth,
-      target: parsedTarget,
-      actual: parsedActual,
-    })
-    onClose()
-  }
+    setIsSubmitting(true);
+    setErrorMsg("");
+    try {
+      await onSave({
+        month: chartMonth,
+        target: parsedTarget,
+        actual: parsedActual,
+        metricId: existingEntry?.id ?? null,
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(getCmsApiErrorMessage(err, "Failed to save metric data."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!onDelete || existingEntry?.id == null) return;
+    setIsSubmitting(true);
+    setErrorMsg("");
+    try {
+      await onDelete(existingEntry.id);
+      onClose();
+    } catch (err) {
+      setErrorMsg(getCmsApiErrorMessage(err, "Failed to delete metric record."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-4 animate-in fade-in duration-150"
-      onClick={onClose}
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="cms-modal-title"
@@ -116,8 +148,9 @@ function ModalContent({ onClose, chartTitle, initialMonth, currentData, onSave }
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Close modal"
-            className="p-1.5 -mr-1.5 -mt-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+            className="p-1.5 -mr-1.5 -mt-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
@@ -137,8 +170,9 @@ function ModalContent({ onClose, chartTitle, initialMonth, currentData, onSave }
               type="month"
               value={monthInput}
               onChange={(e) => handleMonthChange(e.target.value)}
+              disabled={isSubmitting}
               required
-              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all cursor-pointer"
+              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all cursor-pointer disabled:opacity-60"
             />
           </div>
 
@@ -157,11 +191,12 @@ function ModalContent({ onClose, chartTitle, initialMonth, currentData, onSave }
               min="0"
               value={actualVal}
               onChange={(e) => {
-                setActualVal(e.target.value)
-                setErrorMsg('')
+                setActualVal(e.target.value);
+                setErrorMsg("");
               }}
+              disabled={isSubmitting}
               placeholder="e.g. 1.28 (leave blank if not yet recorded)"
-              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all"
+              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all disabled:opacity-60"
             />
           </div>
 
@@ -180,11 +215,12 @@ function ModalContent({ onClose, chartTitle, initialMonth, currentData, onSave }
               min="0"
               value={targetVal}
               onChange={(e) => {
-                setTargetVal(e.target.value)
-                setErrorMsg('')
+                setTargetVal(e.target.value);
+                setErrorMsg("");
               }}
+              disabled={isSubmitting}
               placeholder="0"
-              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all"
+              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20 transition-all disabled:opacity-60"
             />
           </div>
 
@@ -196,24 +232,41 @@ function ModalContent({ onClose, chartTitle, initialMonth, currentData, onSave }
 
           {/* Footer Actions */}
           <div className="pt-2 flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-medium rounded-xl transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-medium rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              {onDelete && existingEntry?.id != null && (
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={isSubmitting}
+                  title="Delete saved month record"
+                  className="p-2.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
             <button
               type="submit"
-              className="px-6 py-2.5 bg-[#1d4ed8] hover:bg-[#1e40af] text-white text-sm font-semibold rounded-xl shadow-sm transition-colors cursor-pointer"
+              disabled={isSubmitting}
+              className="px-6 py-2.5 bg-[#1d4ed8] hover:bg-[#1e40af] text-white text-sm font-semibold rounded-xl shadow-sm transition-colors cursor-pointer inline-flex items-center gap-2 disabled:opacity-60"
             >
-              Save Changes
+              {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{isSubmitting ? "Saving..." : "Save Changes"}</span>
             </button>
           </div>
         </form>
       </div>
     </div>
-  )
+  );
 }
 
 export default function AddMonthDataModal({
@@ -223,8 +276,9 @@ export default function AddMonthDataModal({
   initialMonth,
   currentData = [],
   onSave,
+  onDelete,
 }) {
-  if (!isOpen) return null
+  if (!isOpen) return null;
 
   return (
     <ModalContent
@@ -233,6 +287,7 @@ export default function AddMonthDataModal({
       initialMonth={initialMonth}
       currentData={currentData}
       onSave={onSave}
+      onDelete={onDelete}
     />
-  )
+  );
 }

@@ -3,6 +3,8 @@ const ACCESS_TOKEN_KEY = "access_token";
 const USER_KEY = "user";
 const LOGGED_IN_KEY = "isLoggedIn";
 const EMPLOYEE_SESSION_KEY = "employee_session";
+const DOJO_TRAINER_SESSION_KEY = "dojo_trainer_session";
+const THREE_DAY_TRAINEE_SESSION_KEY = "three_day_trainee_session";
 
 const INVALID_TOKENS = new Set([
   "",
@@ -267,6 +269,8 @@ export const saveSession = (authData = {}) => {
   }
 
   localStorage.removeItem(EMPLOYEE_SESSION_KEY);
+  localStorage.removeItem(DOJO_TRAINER_SESSION_KEY);
+  localStorage.removeItem(THREE_DAY_TRAINEE_SESSION_KEY);
   localStorage.removeItem("supervisor_session");
   localStorage.setItem(LOGGED_IN_KEY, "true");
 };
@@ -352,7 +356,11 @@ export const getToken = () => {
 export const isTokenExpired = (token = getToken()) => {
   if (!token || typeof token !== "string") return true;
 
-  if (localStorage.getItem(EMPLOYEE_SESSION_KEY) === "true") {
+  if (
+    localStorage.getItem(EMPLOYEE_SESSION_KEY) === "true" ||
+    localStorage.getItem(DOJO_TRAINER_SESSION_KEY) === "true" ||
+    localStorage.getItem(THREE_DAY_TRAINEE_SESSION_KEY) === "true"
+  ) {
     return false;
   }
 
@@ -518,6 +526,147 @@ export const saveEmployeeSession = (employeeData = {}) => {
   localStorage.setItem(USER_KEY, JSON.stringify(user));
   localStorage.setItem(LOGGED_IN_KEY, "true");
   localStorage.setItem(EMPLOYEE_SESSION_KEY, "true");
+  localStorage.removeItem(DOJO_TRAINER_SESSION_KEY);
+  localStorage.removeItem(THREE_DAY_TRAINEE_SESSION_KEY);
+  localStorage.removeItem("supervisor_session");
+};
+
+/**
+ * Normalize a role/designation string for Dojo Trainer matching
+ * (e.g. "Dojo Trainer", "dojo_trainer", "DOJO-TRAINER").
+ */
+const isDojoTrainerText = (val) => {
+  const normalized = toCleanString(val)
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return normalized === "dojo trainer";
+};
+
+/**
+ * Check if the active session belongs to a Dojo Trainer
+ */
+export const isDojoTrainer = (targetUser = null) => {
+  if (!targetUser && localStorage.getItem(DOJO_TRAINER_SESSION_KEY) === "true") {
+    return true;
+  }
+  const user = targetUser || getUser();
+  if (!user) return false;
+  if (user.isDojoTrainer === true || user.is_dojo_trainer === true) return true;
+  const designation = toCleanString(user.designation);
+  const role = extractRoleString(user.role);
+  const roleName = toCleanString(user.roleName || user.role_name);
+  const roleType = toCleanString(user.roleType || user.role_type);
+  return (
+    isDojoTrainerText(designation) ||
+    isDojoTrainerText(role) ||
+    isDojoTrainerText(roleName) ||
+    isDojoTrainerText(roleType)
+  );
+};
+
+/**
+ * Persist live Dojo Trainer session fetched from backend Users API
+ */
+export const saveDojoTrainerSession = (trainerData = {}) => {
+  const user = normalizeSessionUser({
+    ...trainerData,
+    designation: trainerData.designation || "Dojo Trainer",
+    role: trainerData.role || "DOJO_TRAINER",
+    isDojoTrainer: true,
+  });
+
+  const sessionToken = `dt_hdr.${btoa(
+    unescape(
+      encodeURIComponent(
+        JSON.stringify({
+          id: user.id ?? null,
+          role: "DOJO_TRAINER",
+          designation: user.designation || "Dojo Trainer",
+          sub: user.email || user.empName || user.username || "dojo_trainer",
+          empName: user.empName || user.name || "",
+          payCode: user.payCode || user.paycode || "",
+          departmentId: user.departmentId ?? null,
+          departmentName: user.departmentName || "",
+          exp: Math.floor(Date.now() / 1000) + 86400 * 30,
+        })
+      )
+    )
+  )}.dt_sig`;
+
+  localStorage.setItem(TOKEN_KEY, sessionToken);
+  localStorage.setItem(ACCESS_TOKEN_KEY, sessionToken);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  localStorage.setItem(LOGGED_IN_KEY, "true");
+  localStorage.setItem(DOJO_TRAINER_SESSION_KEY, "true");
+  localStorage.removeItem(EMPLOYEE_SESSION_KEY);
+  localStorage.removeItem(THREE_DAY_TRAINEE_SESSION_KEY);
+  localStorage.removeItem("supervisor_session");
+};
+
+/**
+ * Check if the active session belongs to a 3-Day Dojo Trainee
+ */
+export const isThreeDayTrainee = (targetUser = null) => {
+  if (!targetUser && localStorage.getItem(THREE_DAY_TRAINEE_SESSION_KEY) === "true") {
+    return true;
+  }
+  const user = targetUser || getUser();
+  if (!user) return false;
+  if (user.isThreeDayTrainee === true) return true;
+  const role = extractRoleString(user.role).toLowerCase().replace(/[\s-]+/g, "_");
+  const roleName = toCleanString(user.roleName || user.role_name)
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  return (
+    role === "dojo_trainee" ||
+    role === "3_day_trainee" ||
+    role === "three_day_trainee" ||
+    roleName === "dojo_trainee" ||
+    roleName === "3_day_trainee"
+  );
+};
+
+/**
+ * Persist 3-Day Dojo Trainee session validated from Dojo Management records
+ */
+export const saveThreeDayTraineeSession = (traineeData = {}) => {
+  const user = normalizeSessionUser({
+    ...traineeData,
+    designation: traineeData.designation || "Trainee",
+    role: "dojo_trainee",
+    roleName: "dojo_trainee",
+    trainingStatus: "Under 3 Days Training",
+    isThreeDayTrainee: true,
+  });
+
+  const sessionToken = `trn3_hdr.${btoa(
+    unescape(
+      encodeURIComponent(
+        JSON.stringify({
+          id: user.id ?? null,
+          role: "dojo_trainee",
+          sub: user.traineeId || user.payCode || user.empName || "dojo_trainee",
+          empName: user.empName || user.name || "",
+          traineeId: user.traineeId || user.payCode || "",
+          payCode: user.payCode || user.traineeId || "",
+          trainingDay: user.trainingDay || "Day 1",
+          dayNumber: user.dayNumber || 1,
+          trainingStatus: "Under 3 Days Training",
+          exp: Math.floor(Date.now() / 1000) + 86400 * 30,
+        })
+      )
+    )
+  )}.trn3_sig`;
+
+  localStorage.setItem(TOKEN_KEY, sessionToken);
+  localStorage.setItem(ACCESS_TOKEN_KEY, sessionToken);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  localStorage.setItem(LOGGED_IN_KEY, "true");
+  localStorage.setItem(THREE_DAY_TRAINEE_SESSION_KEY, "true");
+  localStorage.removeItem(EMPLOYEE_SESSION_KEY);
+  localStorage.removeItem(DOJO_TRAINER_SESSION_KEY);
   localStorage.removeItem("supervisor_session");
 };
 
@@ -553,6 +702,8 @@ export const clearSession = () => {
     USER_KEY,
     LOGGED_IN_KEY,
     EMPLOYEE_SESSION_KEY,
+    DOJO_TRAINER_SESSION_KEY,
+    THREE_DAY_TRAINEE_SESSION_KEY,
     "supervisor_session",
   ];
 

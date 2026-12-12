@@ -11,7 +11,6 @@ import QuestionPaperApi, {
 } from "@/features/lms/services/QuestionPaperApi.js";
 import OperatorAssignmentPanel from "../components/OperatorAssignmentPanel.jsx";
 import SubmittedPapersPanel from "../components/SubmittedPapersPanel.jsx";
-import TraineeUsersPanel from "../components/TraineeUsersPanel.jsx";
 
 /**
  * Supervisor Portal Route Views (rendered inside persistent SupervisorLayout):
@@ -20,7 +19,6 @@ import TraineeUsersPanel from "../components/TraineeUsersPanel.jsx";
  * - mode="list"     : /supervisor/saved-papers     -> GET & DELETE /api/v1/lms/question-papers/
  * - mode="preview"  : /supervisor/preview/:id      -> GET /api/v1/lms/question-papers/{paper_id}
  * - mode="assign"   : /supervisor/assign-operators -> Assign saved papers to Operators
- * - mode="trainees" : /supervisor/trainee-users    -> Manage Day 1 / Day 2 / Day 3 trainee paper unlocks
  */
 export default function SupervisorPage({ mode = "create" }) {
   const navigate = useNavigate();
@@ -297,17 +295,7 @@ export default function SupervisorPage({ mode = "create" }) {
         />
       )}
 
-      {/* VIEW 5: Trainee Users (Daily Paper Unlock Permissions) */}
-      {mode === "trainees" && (
-        <TraineeUsersPanel
-          supervisorName={supervisorName}
-          onUnlockComplete={({ summaryText }) => {
-            showToast(summaryText);
-          }}
-        />
-      )}
-
-      {/* VIEW 6: Submitted Papers / Evaluation */}
+      {/* VIEW 5: Submitted Papers / Evaluation */}
       {mode === "submitted" && (
         <SubmittedPapersPanel
           supervisorName={supervisorName}

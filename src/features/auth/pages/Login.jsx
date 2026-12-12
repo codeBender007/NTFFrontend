@@ -3,16 +3,23 @@ import { useNavigate } from "react-router-dom";
 import { Mail, Lock, Eye, EyeOff, Loader2, ArrowRight, AlertCircle } from "lucide-react";
 import AuthApi from "../services/AuthApi";
 import UserApi from "@/features/lms/services/UserApi.js";
-import { mergeBackendUsersWithTrainees } from "@/features/lms/utils/traineeUtils.js";
+import {
+  mergeBackendUsersWithTrainees,
+} from "@/features/lms/utils/traineeUtils.js";
+import { applyRoleDesignationOverrides } from "@/features/lms/utils/userUtils.js";
 import {
   saveSession,
   saveEmployeeSession,
+  saveDojoTrainerSession,
+  saveThreeDayTraineeSession,
   getUser,
   getSupervisorDepartment,
   updateStoredUser,
   isAuthenticated,
   isEmployee,
   isSupervisor,
+  isDojoTrainer,
+  isThreeDayTrainee,
 } from "../utils/authStorage";
 import ntfLogo from "@/assets/images/NTF_logo_black.png";
 import loginBg from "@/assets/images/login-bg.png";
@@ -29,7 +36,11 @@ export default function Login() {
   // If already authenticated, redirect straight to the corresponding portal
   useEffect(() => {
     if (isAuthenticated()) {
-      if (isSupervisor()) {
+      if (isThreeDayTrainee()) {
+        navigate("/trainee", { replace: true });
+      } else if (isDojoTrainer()) {
+        navigate("/dojo-trainer", { replace: true });
+      } else if (isSupervisor()) {
         navigate("/supervisor", { replace: true });
       } else if (isEmployee()) {
         navigate("/employee", { replace: true });
@@ -69,7 +80,9 @@ export default function Login() {
         });
         saveSession(res.data);
 
-        if (isSupervisor()) {
+        if (isDojoTrainer()) {
+          navigate("/dojo-trainer", { replace: true });
+        } else if (isSupervisor()) {
           const currentSup = getUser();
           const deptInfo = getSupervisorDepartment(currentSup);
           if (deptInfo.departmentId === null || !deptInfo.departmentName) {
@@ -121,13 +134,198 @@ export default function Login() {
       const storedTrainees = mergeBackendUsersWithTrainees([]);
       const loginCandidates = [...liveUsers, ...storedTrainees];
 
+      const matchedDojoTrainer = liveUsers.find((u) => {
+        const designationNorm = String(u?.designation || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[_-]+/g, " ")
+          .replace(/\s+/g, " ");
+        if (designationNorm !== "dojo trainer") return false;
+
+        const uPassword = String(u?.password ?? "").trim();
+        const uPayCode = String(u?.payCode ?? u?.paycode ?? "").trim();
+        const pwdMatches =
+          (uPassword && uPassword === trimmedPassword) ||
+          (uPayCode && uPayCode.toLowerCase() === trimmedPassword.toLowerCase());
+        if (!pwdMatches) return false;
+
+        const uEmpName = String(u?.empName ?? u?.emp_name ?? "").trim().toLowerCase();
+        const uName = String(u?.name ?? "").trim().toLowerCase();
+        const uUsername = String(u?.username ?? "").trim().toLowerCase();
+        const uEmail = String(u?.email ?? "").trim().toLowerCase();
+
+        return (
+          (uEmpName && uEmpName === normalizedInput) ||
+          (uName && uName === normalizedInput) ||
+          (uUsername && uUsername === normalizedInput) ||
+          (uEmail && uEmail === normalizedInput)
+        );
+      });
+
+      if (matchedDojoTrainer) {
+        const resolvedName =
+          matchedDojoTrainer.empName ??
+          matchedDojoTrainer.emp_name ??
+          matchedDojoTrainer.name ??
+          trimmedInput;
+
+        saveDojoTrainerSession({
+          id: matchedDojoTrainer.id,
+          name: resolvedName,
+          empName: resolvedName,
+          emp_name: resolvedName,
+          username: resolvedName,
+          payCode: matchedDojoTrainer.payCode ?? matchedDojoTrainer.paycode ?? "",
+          department:
+            matchedDojoTrainer.departmentName ?? matchedDojoTrainer.department ?? "",
+          departmentId:
+            matchedDojoTrainer.departmentId ?? matchedDojoTrainer.department_id ?? null,
+          departmentName:
+            matchedDojoTrainer.departmentName ?? matchedDojoTrainer.department_name ?? "",
+          designation: matchedDojoTrainer.designation ?? "Dojo Trainer",
+          email: matchedDojoTrainer.email ?? "",
+          mobileNo: matchedDojoTrainer.mobileNo ?? "",
+          role: "DOJO_TRAINER",
+          isDojoTrainer: true,
+        });
+
+        navigate("/dojo-trainer", { replace: true });
+        return;
+      }
+
+      const normalizedLiveUsers = applyRoleDesignationOverrides(
+        (Array.isArray(liveUsers) ? liveUsers : []).map((u) => {
+          if (!u || typeof u !== "object") return u;
+          const deptObj =
+            u.department && typeof u.department === "object" ? u.department : null;
+          return {
+            ...u,
+            id: u.id ?? u.user_id ?? u.userId ?? null,
+            traineeId:
+              u.traineeId ??
+              u.trainee_id ??
+              u.empId ??
+              u.emp_id ??
+              (u.id != null ? String(u.id) : ""),
+            payCode: u.payCode ?? u.paycode ?? u.pay_code ?? "",
+            empName: u.empName ?? u.emp_name ?? u.traineeName ?? u.trainee_name ?? u.name ?? "",
+            name: u.name ?? u.empName ?? u.emp_name ?? u.traineeName ?? u.trainee_name ?? "",
+            joiningDate: u.dateOfJoining ?? u.date_of_joining ?? u.joiningDate ?? "",
+            dateOfJoining: u.dateOfJoining ?? u.date_of_joining ?? u.joiningDate ?? "",
+            leavingDate: u.leavingDate ?? u.leaving_date ?? "",
+            department:
+              u.departmentName ??
+              u.department_name ??
+              deptObj?.departmentName ??
+              deptObj?.name ??
+              (typeof u.department === "string" ? u.department : ""),
+            departmentId:
+              u.departmentId ?? u.department_id ?? deptObj?.id ?? null,
+            isDojo:
+              u.isDojo === "Yes" || u.isDojo === true || u.is_dojo === true
+                ? "Yes"
+                : (u.isDojo ?? "No"),
+            isTrainee: u.isTrainee ?? u.is_trainee ?? false,
+            trainingDay: u.trainingDay ?? u.training_day ?? undefined,
+            trainingStatus: u.trainingStatus ?? u.training_status ?? undefined,
+          };
+        })
+      );
+
+      const dojoTrainees = mergeBackendUsersWithTrainees(normalizedLiveUsers);
+      const normalizeNameStr = (val) =>
+        String(val ?? "")
+          .trim()
+          .replace(/\s+/g, " ")
+          .toLowerCase();
+      const normalizedInputName = normalizeNameStr(trimmedInput);
+      const pwdLower = trimmedPassword.toLowerCase();
+
+      const matchedDojoTrainee = dojoTrainees.find((t) => {
+        const candidateNames = [
+          t?.empName,
+          t?.emp_name,
+          t?.traineeName,
+          t?.trainee_name,
+          t?.name,
+          t?.username,
+        ]
+          .map(normalizeNameStr)
+          .filter(Boolean);
+
+        if (!candidateNames.includes(normalizedInputName)) return false;
+
+        const candidateIds = [
+          t?.traineeId,
+          t?.trainee_id,
+          t?.payCode,
+          t?.paycode,
+          t?.pay_code,
+          t?.empId,
+          t?.emp_id,
+          t?.id,
+          t?.backendUserId,
+        ]
+          .map((val) => String(val ?? "").trim().toLowerCase())
+          .filter(Boolean);
+
+        return candidateIds.includes(pwdLower);
+      });
+
+      if (matchedDojoTrainee) {
+        const isUnderThreeDayTraining =
+          !matchedDojoTrainee.isDepartmentAssigned &&
+          matchedDojoTrainee.trainingStatus === "In Progress";
+
+        if (!isUnderThreeDayTraining) {
+          throw new Error(
+            "This trainee is no longer in the active 3-day Dojo training period."
+          );
+        }
+
+        const resolvedName =
+          matchedDojoTrainee.empName ?? matchedDojoTrainee.name ?? trimmedInput;
+        const resolvedTraineeId = String(
+          matchedDojoTrainee.traineeId ??
+            matchedDojoTrainee.payCode ??
+            matchedDojoTrainee.id ??
+            trimmedPassword
+        ).trim();
+        const resolvedJoiningDate =
+          matchedDojoTrainee.joiningDate ?? matchedDojoTrainee.dateOfJoining ?? "";
+
+        saveThreeDayTraineeSession({
+          id: matchedDojoTrainee.id ?? matchedDojoTrainee.backendUserId ?? resolvedTraineeId,
+          backendUserId: matchedDojoTrainee.backendUserId ?? null,
+          traineeKey: matchedDojoTrainee.traineeKey ?? "",
+          traineeId: resolvedTraineeId,
+          payCode: matchedDojoTrainee.payCode ?? resolvedTraineeId,
+          paycode: matchedDojoTrainee.payCode ?? resolvedTraineeId,
+          cardNo: matchedDojoTrainee.cardNo ?? "",
+          name: resolvedName,
+          empName: resolvedName,
+          username: resolvedName,
+          joiningDate: resolvedJoiningDate,
+          dateOfJoining: resolvedJoiningDate,
+          trainingDay: matchedDojoTrainee.trainingDay || "Day 1",
+          dayNumber: matchedDojoTrainee.dayNumber || 1,
+          trainingStage: matchedDojoTrainee.trainingStage || "Day 1",
+          trainingStatus: "Under 3 Days Training",
+          shift: matchedDojoTrainee.shift ?? "",
+          designation: matchedDojoTrainee.designation ?? "Trainee",
+          email: matchedDojoTrainee.email ?? "",
+          mobileNo: matchedDojoTrainee.number ?? matchedDojoTrainee.mobileNo ?? "",
+          role: "dojo_trainee",
+          isThreeDayTrainee: true,
+        });
+
+        navigate("/trainee", { replace: true });
+        return;
+      }
+
       const matchedOperator = loginCandidates.find((u) => {
         const designation = String(u?.designation || "").trim().toLowerCase();
-        const isEligibleRole =
-          designation === "operator" ||
-          designation === "trainee" ||
-          designation.includes("trainee") ||
-          u?.isTrainee === true;
+        const isEligibleRole = designation === "operator";
         if (!isEligibleRole) return false;
 
         const uPayCode = String(

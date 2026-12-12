@@ -63,6 +63,7 @@ const QuestionPaperPage = ({
   previewPath: customPreviewPath,
   onPreview: customOnPreview,
   onSaveSuccess,
+  onSaveCustom,
   bannerTitle,
   onBack,
 }) => {
@@ -176,6 +177,30 @@ const QuestionPaperPage = ({
     setIsSaving(true);
 
     try {
+      if (onSaveCustom) {
+        const customSaved = await onSaveCustom({
+          paperId: currentPaperId,
+          meta: paperMeta,
+          sections,
+          level,
+        });
+
+        setSections((prev) =>
+          prev.map((s) => ({
+            ...s,
+            questions: s.questions.map((q) => ({ ...q, saved: true })),
+          }))
+        );
+
+        showToast("Question paper and answer keys saved successfully", "success");
+
+        if (onSaveSuccess) {
+          onSaveSuccess(customSaved);
+        }
+
+        return customSaved;
+      }
+
       const payload = mapEditorStateToApiPayload({
         meta: paperMeta,
         sections,
@@ -306,6 +331,21 @@ const QuestionPaperPage = ({
   };
 
   const handlePreview = async () => {
+    if (onSaveCustom && customOnPreview) {
+      customOnPreview({
+        id: currentPaperId,
+        meta: paperMeta,
+        sections,
+        level,
+        title:
+          paperMeta?.testTitle ||
+          paperMeta?.headerTitle ||
+          initialPaper?.title ||
+          "",
+      });
+      return;
+    }
+
     const savedPaper = await saveAll();
     if (!savedPaper) return;
 

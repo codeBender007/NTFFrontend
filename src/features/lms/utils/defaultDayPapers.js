@@ -430,119 +430,6 @@ const DAY_2_SECTIONS = [
   },
 ];
 
-const DAY_3_SECTIONS = [
-  {
-    id: 1,
-    name: "Line Operations & SOP Compliance:",
-    subtitle: "Standard Operating Procedures & Workstation Discipline",
-    questions: [
-      {
-        id: 701,
-        number: 1,
-        question: "मशीन या स्टेशन शुरू करने से पहले ऑपरेटर को सबसे पहले क्या जांचना चाहिए?",
-        options: buildOptions([
-          "SOP शीट, सुरक्षा उपकरण और स्टार्ट-अप चेकलिस्ट",
-          "केवल पिछली शिफ्ट की संख्या",
-          "सीधे प्रोडक्शन शुरू करना",
-          "इनमें से कोई नहीं",
-        ]),
-        marks: 1,
-      },
-      {
-        id: 702,
-        number: 2,
-        question: "यदि कार्य के दौरान SOP से कोई विचलन (Deviation) दिखे तो क्या करना चाहिए?",
-        options: buildOptions([
-          "लाइन लीडर / सुपरवाइजर को तुरंत सूचित करें",
-          "बिना बताए काम जारी रखें",
-          "शिफ्ट के अंत तक इंतजार करें",
-          "पार्ट को छिपा दें",
-        ]),
-        marks: 1,
-      },
-      {
-        id: 703,
-        number: 3,
-        question: "First-Piece Approval (प्रथम पीस जांच) क्यों आवश्यक है?",
-        options: buildOptions([
-          "बैच शुरू करने से पहले गुणवत्ता मानकों की पुष्टि करने के लिए",
-          "मशीन बंद रखने के लिए",
-          "केवल कागजी कार्रवाई के लिए",
-          "समय बचाने के लिए जांच छोड़ने हेतु",
-        ]),
-        marks: 1,
-      },
-      {
-        id: 704,
-        number: 4,
-        question: "वर्कस्टेशन पर लाल बिन (Red Bin) का उपयोग किस लिए किया जाता है?",
-        options: buildOptions([
-          "OK पार्ट्स रखने के लिए",
-          "Reject / संदिग्ध पार्ट्स को अलग रखने के लिए",
-          "टूल्स रखने के लिए",
-          "पीने के पानी की बोतल रखने के लिए",
-        ]),
-        marks: 1,
-      },
-    ],
-  },
-  {
-    id: 2,
-    name: "Defect Escalation & Workplace Safety:",
-    subtitle: "Abnormality Escalation, Traceability & Final Readiness",
-    questions: [
-      {
-        id: 801,
-        number: 5,
-        question: "यदि लगातार 2 या अधिक Reject पार्ट बनें तो सही कदम क्या है?",
-        options: buildOptions([
-          "Stop-Call-Wait नियम का पालन करते हुए मशीन रोकें और सुपरवाइजर को बुलाएं",
-          "Reject पार्ट को OK बिन में मिला दें",
-          "प्रोडक्शन की गति बढ़ा दें",
-          "कुछ न करें",
-        ]),
-        marks: 1,
-      },
-      {
-        id: 802,
-        number: 6,
-        question: "पार्ट ट्रेसबिलिटी (Traceability) के लिए टैग और मार्किंग क्यों जरूरी है?",
-        options: buildOptions([
-          "पार्ट की शिफ्ट, तारीख और स्थिति की पहचान सुनिश्चित करने के लिए",
-          "सजावट के लिए",
-          "वजन बढ़ाने के लिए",
-          "अनावश्यक प्रक्रिया है",
-        ]),
-        marks: 1,
-      },
-      {
-        id: 803,
-        number: 7,
-        question: "PPE किट पहनने का मुख्य उद्देश्य क्या है?",
-        options: buildOptions([
-          "कार्यस्थल की दुर्घटनाओं और चोट से बचाव",
-          "ड्रेस कोड दिखावा",
-          "सुपरवाइजर के सामने औपचारिकता",
-          "उपरोक्त में से कोई नहीं",
-        ]),
-        marks: 1,
-      },
-      {
-        id: 804,
-        number: 8,
-        question: "शिफ्ट समाप्ति से पहले 5S गतिविधि में क्या शामिल होता है?",
-        options: buildOptions([
-          "कार्यस्थान की सफाई, टूल्स को सही स्थान पर रखना और कचरा निस्तारण",
-          "मशीन खुला छोड़ना",
-          "स्क्रैप वहीं छोड़ देना",
-          "उपरोक्त में से कोई नहीं",
-        ]),
-        marks: 1,
-      },
-    ],
-  },
-];
-
 const flattenQuestions = (sections) =>
   sections.flatMap((sec) =>
     sec.questions.map((q) => ({
@@ -555,13 +442,8 @@ const flattenQuestions = (sections) =>
 
 export const getDefaultDayPaper = (dayType = "DAY_1") => {
   const upper = String(dayType).toUpperCase();
-  const isDay3 = upper.includes("3");
-  const isDay2 = !isDay3 && upper.includes("2");
-  const sections = isDay3
-    ? DAY_3_SECTIONS
-    : isDay2
-      ? DAY_2_SECTIONS
-      : DAY_1_SECTIONS;
+  const isDay2 = upper.includes("2");
+  const sections = isDay2 ? DAY_2_SECTIONS : DAY_1_SECTIONS;
   const totalQuestions = sections.reduce(
     (sum, sec) => sum + (sec.questions?.length || 0),
     0
@@ -571,18 +453,12 @@ export const getDefaultDayPaper = (dayType = "DAY_1") => {
       sum + (sec.questions || []).reduce((qSum, q) => qSum + (Number(q.marks) || 1), 0),
     0
   );
-  const canonicalType = isDay3 ? "DAY_3" : isDay2 ? "DAY_2" : "DAY_1";
-  const level = isDay3 ? "L2" : isDay2 ? "L1" : "L0";
-  const title = isDay3
-    ? "DOJO TEST PAPER - DAY-3"
-    : isDay2
-      ? "DOJO TEST PAPER-DAY-2"
-      : "DOJO TEST PAPER- DAY-1";
-  const description = isDay3
-    ? "Line Operations, SOP Compliance, First-Piece Approval, Defect Escalation & Final DOJO Readiness."
-    : isDay2
-      ? "Quality Standards, PPE Guidelines, Defect Types, and Process Discipline."
-      : "NTF Company History, Overview, 5S, Kaizen, and General Plant Safety.";
+  const canonicalType = isDay2 ? "DAY_2" : "DAY_1";
+  const level = isDay2 ? "L1" : "L0";
+  const title = isDay2 ? "DOJO TEST PAPER-DAY-2" : "DOJO TEST PAPER- DAY-1";
+  const description = isDay2
+    ? "Quality Standards, PPE Guidelines, Defect Types, and Process Discipline."
+    : "NTF Company History, Overview, 5S, Kaizen, and General Plant Safety.";
 
   return {
     id: null,

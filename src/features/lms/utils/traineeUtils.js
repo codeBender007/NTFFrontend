@@ -5,6 +5,7 @@ import { matchesDateFilterRange } from "@/utils/dateFilterUtils";
 
 export const TRAINEE_STORAGE_KEY = "ntf_lms_trainee_records_v1";
 export const TRAINEE_SEED_FLAG_KEY = "ntf_lms_trainee_seed_initialized_v1";
+export const TRAINEE_RECORDS_UPDATED_EVENT = "ntf-trainee-records-updated";
 
 export const TRAINING_DAY_OPTIONS = ["Day 1", "Day 2", "Day 3"];
 export const TRAINING_STAGE_OPTIONS = ["Day 1", "Day 2", "Day 3", "Completed"];
@@ -504,6 +505,48 @@ export const normalizeTrainingDayNumber = (val) => {
 };
 
 /**
+ * Extracts the numeric ID from traineeId (e.g. "TRN-12345" -> "12345")
+ * and generates Pay Code ("12345") and 8-digit zero-padded Card No ("00012345").
+ */
+export const generateEmployeeCodesFromTrainee = (trainee = {}) => {
+  const rawSource = String(
+    resolveTraineeId(trainee) ||
+      trainee?.traineeId ||
+      trainee?.payCode ||
+      trainee?.id ||
+      ""
+  ).trim();
+  const withoutPrefix = rawSource.replace(/^trn[-_\s]*/i, "");
+  const digitMatch = withoutPrefix.match(/\d+/);
+  const numericId = digitMatch ? digitMatch[0] : "";
+
+  if (!numericId) {
+    return {
+      numericId: "",
+      payCode: String(trainee?.payCode || rawSource || "").trim(),
+      cardNo: String(trainee?.cardNo || trainee?.cardNumber || "").trim(),
+    };
+  }
+
+  return {
+    numericId,
+    payCode: numericId,
+    cardNo: numericId.padStart(8, "0"),
+  };
+};
+
+export const resolveTraineeSkillLevel = (record = {}, isCompleted = false) => {
+  const rawSkill = String(record?.skillLevel ?? record?.skill_level ?? "").trim();
+  if (isCompleted) {
+    if (!rawSkill || /^level\s*0$/i.test(rawSkill) || rawSkill === "0") {
+      return "Level 1";
+    }
+    return rawSkill;
+  }
+  return "Level 0";
+};
+
+/**
  * Computes normalized 3-day training stage ("Day 1" | "Day 2" | "Day 3" | "Completed")
  * and training status ("In Progress" | "Completed") from joiningDate compared to today.
  * Handles missing or invalid joining dates gracefully.
@@ -519,6 +562,7 @@ export const computeTraineeProgress = (record = {}) => {
       trainingDay: "Day 3",
       trainingStage: "Completed",
       trainingStatus: "Completed",
+      skillLevel: resolveTraineeSkillLevel(record, true),
       hasJoiningDate: Boolean(
         parseLocalCalendarDate(
           record.joiningDate || record.dateOfJoining || record.firstOfDate
@@ -570,11 +614,15 @@ export const computeTraineeProgress = (record = {}) => {
       trainingStatus = "Completed";
     }
 
-    // Respect explicit manual completion if marked Completed earlier
+    // Respect explicit manual completion or explicit in-progress override by Dojo Trainer
     if (rawStatus === "completed" || rawStatus === "complete") {
       dayNumber = 3;
       trainingStage = "Completed";
       trainingStatus = "Completed";
+    } else if (record.manualTrainingStatus === "In Progress") {
+      dayNumber = 3;
+      trainingStage = "Day 3";
+      trainingStatus = "In Progress";
     }
   } else if (rawStatus === "completed" || rawStatus === "complete") {
     dayNumber = 3;
@@ -586,13 +634,15 @@ export const computeTraineeProgress = (record = {}) => {
     trainingStatus = "In Progress";
   }
 
+  const isCompleted = trainingStage === "Completed";
   return {
     dayNumber,
     trainingDay: `Day ${dayNumber}`,
     trainingStage,
     trainingStatus,
+    skillLevel: resolveTraineeSkillLevel(record, isCompleted),
     hasJoiningDate,
-    isCompleted: trainingStage === "Completed",
+    isCompleted,
     isDepartmentAssigned: false,
   };
 };
@@ -636,9 +686,39 @@ export const saveStoredTraineeMap = (mapObj) => {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(TRAINEE_STORAGE_KEY, JSON.stringify(mapObj || {}));
+    window.dispatchEvent(new CustomEvent(TRAINEE_RECORDS_UPDATED_EVENT));
   } catch (err) {
     console.warn("Could not persist trainee records:", err);
   }
+};
+
+export const findStoredTraineeRecord = (user) => {
+  if (!user || typeof user !== "object") return null;
+  const map = getStoredTraineeMap();
+  const candidates = [];
+  if (user.traineeKey) candidates.push(String(user.traineeKey).trim());
+  if (user.id != null) candidates.push(`uid_${String(user.id).trim()}`);
+  if (user.backendUserId != null) candidates.push(`uid_${String(user.backendUserId).trim()}`);
+  if (user.payCode) candidates.push(`pay_${String(user.payCode).trim().toLowerCase()}`);
+  if (user.traineeId) candidates.push(`pay_${String(user.traineeId).trim().toLowerCase()}`);
+
+  for (const key of candidates) {
+    if (key && map[key] && !map[key].deletedFromTrainees) {
+      return map[key];
+    }
+  }
+
+  const targetTid = String(user.traineeId || user.payCode || "").trim().toLowerCase();
+  const targetName = String(user.empName || user.name || "").trim().toLowerCase();
+  return (
+    Object.values(map).find((entry) => {
+      if (!entry || entry.deletedFromTrainees) return false;
+      const eTid = String(entry.traineeId || entry.payCode || "").trim().toLowerCase();
+      if (targetTid && eTid && eTid === targetTid) return true;
+      const eName = String(entry.empName || entry.name || "").trim().toLowerCase();
+      return Boolean(targetName && eName && eName === targetName);
+    }) || null
+  );
 };
 
 export const upsertStoredTraineeRecord = (record) => {
@@ -782,6 +862,7 @@ export const mergeBackendUsersWithTrainees = (mappedBackendUsers = []) => {
       trainingDay: progress.trainingDay,
       trainingStage: progress.trainingStage,
       trainingStatus: progress.trainingStatus,
+      skillLevel: progress.skillLevel,
       hasJoiningDate: progress.hasJoiningDate,
       isCompleted: progress.isCompleted,
       isDepartmentAssigned: progress.isDepartmentAssigned,
@@ -818,6 +899,7 @@ export const mergeBackendUsersWithTrainees = (mappedBackendUsers = []) => {
       trainingDay: progress.trainingDay,
       trainingStage: progress.trainingStage,
       trainingStatus: progress.trainingStatus,
+      skillLevel: progress.skillLevel,
       hasJoiningDate: progress.hasJoiningDate,
       isCompleted: progress.isCompleted,
       isDepartmentAssigned: progress.isDepartmentAssigned,

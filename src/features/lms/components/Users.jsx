@@ -32,6 +32,7 @@ import {
   buildUsersExportRows,
   formatExportFilename,
   validateUserHierarchySubmission,
+  applyUserLocalOverrides,
 } from "../utils/userUtils";
 import { formatDate } from "../utils/operatorUtils";
 import DepartmentApi from "../services/DepartmentApi";
@@ -105,7 +106,7 @@ const mapUserFromApi = (user) => {
 
     sno: user.sno ?? "",
     payCode: user.payCode ?? user.paycode ?? "",
-    cardNo: user.cardNo ?? "",
+    cardNo: user.cardNo ?? user.cardNumber ?? user.card_no ?? "",
     empName: user.empName ?? user.name ?? "",
     name: user.name ?? user.empName ?? "",
     fatherName: user.fatherName ?? "",
@@ -161,7 +162,7 @@ const mapUsersFromApi = (data) => {
         : Array.isArray(data?.users)
           ? data.users
           : [];
-  return list.map(mapUserFromApi);
+  return applyUserLocalOverrides(list.map(mapUserFromApi));
 };
 
 const USER_TABLE_COLUMNS = [

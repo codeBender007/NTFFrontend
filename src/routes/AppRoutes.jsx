@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom'
-import { isAuthenticated, isEmployee, isSupervisor } from '@/features/auth/utils/authStorage.js'
+import { isAuthenticated, isEmployee, isSupervisor, isDojoTrainer, isThreeDayTrainee } from '@/features/auth/utils/authStorage.js'
 import RouteErrorBoundary from '@/components/RouteErrorBoundary.jsx'
 
 // Auth Pages (Eagerly loaded for instant login performance)
@@ -42,6 +42,17 @@ const EmployeeLayout = lazy(() => import('@/layouts/EmployeeLayout.jsx'))
 const PastQuestionPapers = lazy(() => import('@/features/employee/pages/PastQuestionPapers.jsx'))
 const UpcomingQuestionPapers = lazy(() => import('@/features/employee/pages/UpcomingQuestionPapers.jsx'))
 
+// Dojo Trainer Layout & Feature Pages
+const DojoTrainerLayout = lazy(() => import('@/layouts/DojoTrainerLayout.jsx'))
+const DojoTraineesPage = lazy(() => import('@/features/dojoTrainer/pages/DojoTraineesPage.jsx'))
+const DojoManagementPage = lazy(() => import('@/features/dojoTrainer/pages/DojoManagementPage.jsx'))
+const DojoQuestionPapersPage = lazy(() => import('@/features/dojoTrainer/pages/DojoQuestionPapersPage.jsx'))
+const DojoSubmittedPapersPage = lazy(() => import('@/features/dojoTrainer/pages/DojoSubmittedPapersPage.jsx'))
+
+// 3-Day Training Portal (Dojo Trainee) Layout & Feature Pages
+const TraineeLayout = lazy(() => import('@/layouts/TraineeLayout.jsx'))
+const TraineeDashboard = lazy(() => import('@/features/trainee/pages/TraineeDashboard.jsx'))
+
 // Section 1: Dashboard Feature Pages
 const Dashboard = lazyWithRetry(() => import('@/features/dashboard/pages/Dashboard.jsx'))
 const Attendance = lazyWithRetry(() => import('@/features/dashboard/pages/Attendance.jsx'))
@@ -78,10 +89,16 @@ const CMSLayout = lazy(() => import('@/layouts/CMSLayout.jsx'))
 const ManRelatedDefects = lazy(() => import('@/features/cms/pages/ManRelatedDefects.jsx'))
 const TotalDefects = lazy(() => import('@/features/cms/pages/TotalDefects.jsx'))
 
-// Admin Route Guard: redirects unauthenticated users to /login, employees to /employee, supervisors to /supervisor
+// Admin Route Guard: redirects unauthenticated users to /login, employees to /employee, supervisors to /supervisor, dojo trainers to /dojo-trainer, 3-day trainees to /trainee
 function AdminProtectedRoute() {
   if (!isAuthenticated()) {
     return <Navigate to="/login" replace />
+  }
+  if (isThreeDayTrainee()) {
+    return <Navigate to="/trainee" replace />
+  }
+  if (isDojoTrainer()) {
+    return <Navigate to="/dojo-trainer" replace />
   }
   if (isSupervisor()) {
     return <Navigate to="/supervisor" replace />
@@ -92,10 +109,16 @@ function AdminProtectedRoute() {
   return <Outlet />
 }
 
-// Employee Route Guard: redirects unauthenticated users to /login, supervisors to /supervisor, non-employees to /home
+// Employee Route Guard: redirects unauthenticated users to /login, supervisors to /supervisor, dojo trainers to /dojo-trainer, 3-day trainees to /trainee, non-employees to /home
 function EmployeeProtectedRoute() {
   if (!isAuthenticated()) {
     return <Navigate to="/login" replace />
+  }
+  if (isThreeDayTrainee()) {
+    return <Navigate to="/trainee" replace />
+  }
+  if (isDojoTrainer()) {
+    return <Navigate to="/dojo-trainer" replace />
   }
   if (isSupervisor()) {
     return <Navigate to="/supervisor" replace />
@@ -106,12 +129,58 @@ function EmployeeProtectedRoute() {
   return <Outlet />
 }
 
-// Supervisor Route Guard: redirects unauthenticated users to /login, employees to /employee, admins to /home
+// Supervisor Route Guard: redirects unauthenticated users to /login, employees to /employee, dojo trainers to /dojo-trainer, 3-day trainees to /trainee, admins to /home
 function SupervisorProtectedRoute() {
   if (!isAuthenticated()) {
     return <Navigate to="/login" replace />
   }
   if (!isSupervisor()) {
+    if (isThreeDayTrainee()) {
+      return <Navigate to="/trainee" replace />
+    }
+    if (isDojoTrainer()) {
+      return <Navigate to="/dojo-trainer" replace />
+    }
+    if (isEmployee()) {
+      return <Navigate to="/employee" replace />
+    }
+    return <Navigate to="/home" replace />
+  }
+  return <Outlet />
+}
+
+// Dojo Trainer Route Guard: redirects unauthenticated users to /login and non-dojo-trainers to their respective portals
+function DojoTrainerProtectedRoute() {
+  if (!isAuthenticated()) {
+    return <Navigate to="/login" replace />
+  }
+  if (!isDojoTrainer()) {
+    if (isThreeDayTrainee()) {
+      return <Navigate to="/trainee" replace />
+    }
+    if (isSupervisor()) {
+      return <Navigate to="/supervisor" replace />
+    }
+    if (isEmployee()) {
+      return <Navigate to="/employee" replace />
+    }
+    return <Navigate to="/home" replace />
+  }
+  return <Outlet />
+}
+
+// 3-Day Trainee Route Guard: redirects unauthenticated users to /login and non-3-day-trainees to their respective portals
+function ThreeDayTraineeProtectedRoute() {
+  if (!isAuthenticated()) {
+    return <Navigate to="/login" replace />
+  }
+  if (!isThreeDayTrainee()) {
+    if (isDojoTrainer()) {
+      return <Navigate to="/dojo-trainer" replace />
+    }
+    if (isSupervisor()) {
+      return <Navigate to="/supervisor" replace />
+    }
     if (isEmployee()) {
       return <Navigate to="/employee" replace />
     }
@@ -123,6 +192,12 @@ function SupervisorProtectedRoute() {
 // Public-only route: redirects authenticated users to their corresponding page
 function PublicRoute({ children }) {
   if (isAuthenticated()) {
+    if (isThreeDayTrainee()) {
+      return <Navigate to="/trainee" replace />
+    }
+    if (isDojoTrainer()) {
+      return <Navigate to="/dojo-trainer" replace />
+    }
     if (isSupervisor()) {
       return <Navigate to="/supervisor" replace />
     }
@@ -138,6 +213,12 @@ function PublicRoute({ children }) {
 function RootRoute() {
   if (!isAuthenticated()) {
     return <Navigate to="/login" replace />
+  }
+  if (isThreeDayTrainee()) {
+    return <Navigate to="/trainee" replace />
+  }
+  if (isDojoTrainer()) {
+    return <Navigate to="/dojo-trainer" replace />
   }
   if (isSupervisor()) {
     return <Navigate to="/supervisor" replace />
@@ -175,8 +256,6 @@ export default function AppRoutes() {
             <Route path="saved-papers" element={<SupervisorPage mode="list" />} />
             <Route path="preview/:id" element={<SupervisorPage mode="preview" />} />
             <Route path="assign-operators" element={<SupervisorPage mode="assign" />} />
-            <Route path="trainee-users" element={<SupervisorPage mode="trainees" />} />
-            <Route path="trainee-users/:daySlug" element={<SupervisorPage mode="trainees" />} />
             <Route path="submitted-papers" element={<SupervisorPage mode="submitted" />} />
             <Route path="*" element={<Navigate to="/supervisor/create" replace />} />
           </Route>
@@ -189,6 +268,28 @@ export default function AppRoutes() {
             <Route path="upcoming-papers" element={<UpcomingQuestionPapers />} />
             <Route path="past-papers" element={<PastQuestionPapers />} />
             <Route path="*" element={<Navigate to="/employee/upcoming-papers" replace />} />
+          </Route>
+        </Route>
+
+        {/* Dojo Trainer Protected Routes with persistent Sidebar + Navbar */}
+        <Route element={<DojoTrainerProtectedRoute />}>
+          <Route path="/dojo-trainer" element={<DojoTrainerLayout />}>
+            <Route index element={<Navigate to="/dojo-trainer/trainees" replace />} />
+            <Route path="trainees" element={<DojoTraineesPage />} />
+            <Route path="trainees/:daySlug" element={<DojoTraineesPage />} />
+            <Route path="dojo-management" element={<DojoManagementPage />} />
+            <Route path="question-papers" element={<DojoQuestionPapersPage />} />
+            <Route path="submitted-papers" element={<DojoSubmittedPapersPage />} />
+            <Route path="*" element={<Navigate to="/dojo-trainer/trainees" replace />} />
+          </Route>
+        </Route>
+
+        {/* 3-Day Training Portal Protected Routes with persistent Sidebar + Navbar */}
+        <Route element={<ThreeDayTraineeProtectedRoute />}>
+          <Route path="/trainee" element={<TraineeLayout />}>
+            <Route index element={<TraineeDashboard activeView="exam" />} />
+            <Route path="results" element={<TraineeDashboard activeView="results" />} />
+            <Route path="*" element={<Navigate to="/trainee" replace />} />
           </Route>
         </Route>
 

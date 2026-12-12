@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Building2,
   CheckCircle2,
+  ClipboardCheck,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -11,8 +12,10 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
+  KeyRound,
   Loader2,
   Lock,
+  Unlock,
   Pencil,
   RefreshCw,
   Search,
@@ -40,21 +43,40 @@ import {
   TRAINING_DAY_OPTIONS,
   TRAINING_STAGE_OPTIONS,
   TRAINING_STATUS_OPTIONS,
+  TRAINEE_RECORDS_UPDATED_EVENT,
+  TRAINEE_STORAGE_KEY,
   computeTraineeProgress,
   filterTrainees,
+  generateEmployeeCodesFromTrainee,
   getTraineeRecordKey,
   mergeBackendUsersWithTrainees,
   removeStoredTraineeRecord,
   resolveTraineeId,
   upsertStoredTraineeRecord,
 } from "../utils/traineeUtils.js";
+import PracticalEvaluation from "./PracticeEvaluationSheet.jsx";
+import {
+  PRACTICAL_EVALUATION_EVENT,
+  PRACTICAL_EVALUATION_STORAGE_KEY,
+  getPracticalEvaluationMap,
+  getTraineePracticalEvaluation,
+  saveTraineePracticalEvaluation,
+} from "@/features/supervisor/utils/practicalEvaluationStorage.js";
 import DepartmentApi from "../services/DepartmentApi.js";
 import SubDepartmentApi from "../services/SubDepartmentApi.js";
 import LinesApi from "../services/LinesApi.js";
 import MachinesApi from "../services/MachinesApi.js";
 import PlantApi from "../services/PlantApi.js";
 import UserApi from "../services/UserApi.js";
-import { isAuthenticated, clearSession } from "../../auth/utils/authStorage.js";
+import { isAuthenticated, clearSession, getUser } from "../../auth/utils/authStorage.js";
+import {
+  TRAINEE_PAPER_UNLOCK_EVENT,
+  TRAINEE_PAPER_UNLOCK_STORAGE_KEY,
+  getTraineeDayUnlockState,
+  getTraineePaperUnlockMap,
+  setTraineesDayPaperUnlock,
+} from "../utils/traineePaperLockUtils.js";
+import TraineeAnswerKeysModal from "./TraineeAnswerKeysModal.jsx";
 import {
   hasHierarchySelection,
   extractHierarchyArray,
@@ -82,6 +104,7 @@ const SHIFT_OPTIONS = ["Shift A", "Shift B", "Shift C", "General Shift"];
 const EMPTY_ASSIGN_FORM = {
   empName: "",
   payCode: "",
+  cardNo: "",
   email: "",
   number: "",
   joiningDate: "",
@@ -423,6 +446,7 @@ const TRAINEE_MODAL_FIELDS = USER_FORM_FIELDS.filter((f) => f.key !== "status");
 const TraineeEmployees = ({
   trainees: propTrainees,
   setTrainees: propSetTrainees,
+  enableTrainerControls = false,
 }) => {
   const navigate = useNavigate();
 
@@ -462,6 +486,44 @@ const TraineeEmployees = ({
   // Delete Trainee Modal
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [answerKeysModalOpen, setAnswerKeysModalOpen] = useState(false);
+
+  // Paper Lock/Unlock state synced with localStorage
+  const [unlockMap, setUnlockMap] = useState(() => getTraineePaperUnlockMap());
+  const [evaluationMap, setEvaluationMap] = useState(() =>
+    getPracticalEvaluationMap()
+  );
+  const [activeEvaluationTrainee, setActiveEvaluationTrainee] = useState(null);
+
+  useEffect(() => {
+    const syncUnlocks = () => setUnlockMap(getTraineePaperUnlockMap());
+    const syncEvaluations = () =>
+      setEvaluationMap(getPracticalEvaluationMap());
+    const syncTraineeRecords = () => {
+      setTrainees((prev) => mergeBackendUsersWithTrainees(prev));
+    };
+    const handleStorage = (e) => {
+      if (e.key === TRAINEE_PAPER_UNLOCK_STORAGE_KEY) {
+        syncUnlocks();
+      }
+      if (e.key === PRACTICAL_EVALUATION_STORAGE_KEY) {
+        syncEvaluations();
+      }
+      if (e.key === TRAINEE_STORAGE_KEY) {
+        syncTraineeRecords();
+      }
+    };
+    window.addEventListener(TRAINEE_PAPER_UNLOCK_EVENT, syncUnlocks);
+    window.addEventListener(PRACTICAL_EVALUATION_EVENT, syncEvaluations);
+    window.addEventListener(TRAINEE_RECORDS_UPDATED_EVENT, syncTraineeRecords);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(TRAINEE_PAPER_UNLOCK_EVENT, syncUnlocks);
+      window.removeEventListener(PRACTICAL_EVALUATION_EVENT, syncEvaluations);
+      window.removeEventListener(TRAINEE_RECORDS_UPDATED_EVENT, syncTraineeRecords);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [setTrainees]);
 
   // Toast
   const { showToast: pushGlobalToast, showSuccess, showError } = useToast();
@@ -959,7 +1021,7 @@ const TraineeEmployees = ({
       number: trainee.number || "",
       isDojo: trainee.isDojo === "No" ? "No" : "Yes",
       firstOfDate: toDateInputValue(trainee.firstOfDate || ""),
-      skillLevel: trainee.skillLevel || "",
+      skillLevel: trainee.skillLevel || "Level 0",
       salary: trainee.salary != null ? String(trainee.salary) : "",
       trainingDay: trainee.trainingDay || "Day 1",
       trainingStatus: trainee.trainingStatus || "In Progress",
@@ -1037,6 +1099,7 @@ const TraineeEmployees = ({
         trainingDay: progress.trainingDay,
         trainingStage: progress.trainingStage,
         trainingStatus: progress.trainingStatus,
+        skillLevel: progress.skillLevel,
         hasJoiningDate: progress.hasJoiningDate,
         isCompleted: progress.isCompleted,
         isDepartmentAssigned: false,
@@ -1084,7 +1147,6 @@ const TraineeEmployees = ({
   };
 
   /* ===================== ASSIGN DEPARTMENT FLOW ===================== */
-
   const openAssignDeptModal = (trainee) => {
     const stage = trainee?.trainingStage || trainee?.trainingStatus;
     if (!trainee || trainee.isDepartmentAssigned || stage !== "Completed") {
@@ -1141,11 +1203,12 @@ const TraineeEmployees = ({
     const rawDesig = String(trainee.designation || "").trim();
     const defaultDesignation =
       rawDesig && !/trainee/i.test(rawDesig) ? rawDesig : "Operator";
+    const generatedCodes = generateEmployeeCodesFromTrainee(trainee);
 
     setAssignForm({
       empName: trainee.empName || trainee.name || "",
-      payCode:
-        trainee.payCode || trainee.paycode || resolveTraineeId(trainee) || "",
+      payCode: generatedCodes.payCode,
+      cardNo: generatedCodes.cardNo,
       email: trainee.email || "",
       number: trainee.number || trainee.mobileNo || "",
       joiningDate: toDateInputValue(trainee.joiningDate || trainee.dateOfJoining || ""),
@@ -1177,8 +1240,14 @@ const TraineeEmployees = ({
       return;
     }
 
+    const generatedCodes = generateEmployeeCodesFromTrainee(assignTarget);
     const cleanName = String(assignForm.empName || "").trim();
-    const cleanPayCode = String(assignForm.payCode || "").trim();
+    const cleanPayCode = String(
+      assignForm.payCode || generatedCodes.payCode || ""
+    ).trim();
+    const cleanCardNo = String(
+      assignForm.cardNo || generatedCodes.cardNo || ""
+    ).trim();
     const cleanEmail = String(assignForm.email || "").trim();
     const cleanNumber = String(assignForm.number || "").trim();
     const cleanDesignation = String(assignForm.designation || "").trim();
@@ -1286,6 +1355,8 @@ const TraineeEmployees = ({
         empName: cleanName,
         name: cleanName,
         payCode: cleanPayCode,
+        cardNo: cleanCardNo,
+        cardNumber: cleanCardNo,
         email: cleanEmail,
         number: cleanNumber || assignTarget.number || "",
         joiningDate: assignForm.joiningDate || assignTarget.joiningDate || "",
@@ -1430,6 +1501,8 @@ const TraineeEmployees = ({
         empName: cleanName,
         name: cleanName,
         payCode: cleanPayCode,
+        cardNo: cleanCardNo,
+        cardNumber: cleanCardNo,
         email: cleanEmail,
         plantId: resolvedPlantId,
         plantLocation: resolvedPlantLoc,
@@ -2064,6 +2137,15 @@ const TraineeEmployees = ({
 
           <button
             type="button"
+            onClick={() => setAnswerKeysModalOpen(true)}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 hover:border-[#0284c7] hover:text-[#0284c7] sm:w-auto cursor-pointer"
+          >
+            <KeyRound size={14} />
+            Answer Keys
+          </button>
+
+          <button
+            type="button"
             onClick={openAddModal}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors sm:w-auto cursor-pointer"
           >
@@ -2470,6 +2552,69 @@ const TraineeEmployees = ({
                           }`}
                       >
                         <div className="flex items-center gap-2">
+                          {!isDisabledRow && (() => {
+                            const currentDayNum = Number(trainee.dayNumber) || 1;
+                            if (currentDayNum >= 3) {
+                              return null;
+                            }
+                            const unlockState = getTraineeDayUnlockState(
+                              trainee,
+                              currentDayNum,
+                              unlockMap
+                            );
+                            const isPaperUnlocked = Boolean(unlockState.unlocked);
+                            const currentUser = getUser();
+                            const actorName =
+                              currentUser?.empName ||
+                              currentUser?.name ||
+                              currentUser?.username ||
+                              "Admin";
+
+                            return (
+                              <button
+                                type="button"
+                                title={
+                                  isPaperUnlocked
+                                    ? `Day ${currentDayNum} paper is unlocked — click to re-lock`
+                                    : `Unlock Day ${currentDayNum} question paper for this trainee`
+                                }
+                                onClick={() => {
+                                  const nextUnlocked = !isPaperUnlocked;
+                                  const nextMap = setTraineesDayPaperUnlock(
+                                    trainee,
+                                    currentDayNum,
+                                    nextUnlocked,
+                                    actorName
+                                  );
+                                  setUnlockMap(nextMap);
+                                  const tName =
+                                    trainee.empName || trainee.name || "Trainee";
+                                  showSuccess(
+                                    nextUnlocked
+                                      ? `Day ${currentDayNum} paper unlocked for ${tName}.`
+                                      : `Day ${currentDayNum} paper locked for ${tName}.`
+                                  );
+                                }}
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${
+                                  isPaperUnlocked
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                    : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                }`}
+                              >
+                                {isPaperUnlocked ? (
+                                  <>
+                                    <Unlock size={13} />
+                                    <span>Day {currentDayNum} Unlocked</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Lock size={13} />
+                                    <span>Unlock Day {currentDayNum}</span>
+                                  </>
+                                )}
+                              </button>
+                            );
+                          })()}
                           {isDisabledRow ? (
                             <button
                               type="button"
@@ -2481,15 +2626,97 @@ const TraineeEmployees = ({
                               <span>Assigned</span>
                             </button>
                           ) : (
-                            isCompleted && (
-                              <button
-                                type="button"
-                                onClick={() => openAssignDeptModal(trainee)}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-3 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
-                              >
-                                <Building2 size={13} />
-                                <span>Assign Dept</span>
-                              </button>
+                            enableTrainerControls && (
+                              <>
+                                {Number(trainee.dayNumber || 1) === 3 && (() => {
+                                  const evalRecord = getTraineePracticalEvaluation(
+                                    trainee,
+                                    evaluationMap
+                                  );
+                                  const currentUser = getUser();
+                                  const trainerActor =
+                                    currentUser?.empName ||
+                                    currentUser?.name ||
+                                    currentUser?.username ||
+                                    "Dojo Trainer";
+
+                                  return (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveEvaluationTrainee(trainee)}
+                                        className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${
+                                          evalRecord
+                                            ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                            : "border-sky-200 bg-sky-50 text-[#0284c7] hover:bg-sky-100"
+                                        }`}
+                                      >
+                                        <ClipboardCheck size={13} />
+                                        <span>
+                                          {evalRecord ? "View / Edit Eval" : "Fill Practical Eval"}
+                                        </span>
+                                      </button>
+
+                                      {evalRecord && (
+                                        <select
+                                          value={isCompleted ? "Completed" : "In Progress"}
+                                          onChange={(e) => {
+                                            const nextCompleted = e.target.value === "Completed";
+                                            const updatedRecord = {
+                                              ...trainee,
+                                              dayNumber: 3,
+                                              trainingDay: "Day 3",
+                                              trainingStage: nextCompleted ? "Completed" : "Day 3",
+                                              trainingStatus: nextCompleted ? "Completed" : "In Progress",
+                                              manualTrainingStatus: nextCompleted ? "Completed" : "In Progress",
+                                              skillLevel: nextCompleted ? "Level 1" : "Level 0",
+                                              isCompleted: nextCompleted,
+                                              completedAt: nextCompleted ? new Date().toISOString() : null,
+                                              completedBy: nextCompleted ? trainerActor : null,
+                                            };
+                                            updatedRecord.traineeKey =
+                                              trainee.traineeKey || getTraineeRecordKey(updatedRecord);
+                                            upsertStoredTraineeRecord(updatedRecord);
+                                            setTrainees((prev) =>
+                                              prev.map((item) =>
+                                                item.traineeKey === updatedRecord.traineeKey
+                                                  ? updatedRecord
+                                                  : item
+                                              )
+                                            );
+                                            const tName =
+                                              trainee.empName || trainee.name || "Trainee";
+                                            showSuccess(
+                                              nextCompleted
+                                                ? `Marked ${tName} as Training Completed (Skill Level: Level 1).`
+                                                : `Updated ${tName} to In Progress (Skill Level: Level 0).`
+                                            );
+                                          }}
+                                          className={`h-8 rounded-lg border px-2 text-xs font-semibold outline-none transition cursor-pointer ${
+                                            isCompleted
+                                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                              : "border-amber-200 bg-amber-50 text-amber-800"
+                                          }`}
+                                        >
+                                          <option value="In Progress">Not Completed</option>
+                                          <option value="Completed">Training Completed</option>
+                                        </select>
+                                      )}
+                                    </>
+                                  );
+                                })()}
+
+                                {isCompleted && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openAssignDeptModal(trainee)}
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-3 text-xs font-semibold text-white shadow-xs transition cursor-pointer"
+                                  >
+                                    <Building2 size={13} />
+                                    <span>Assign Dept</span>
+                                  </button>
+                                )}
+                              </>
                             )
                           )}
 
@@ -2588,6 +2815,97 @@ const TraineeEmployees = ({
           </div>
         </div>
       </div>
+
+      {/* DAY 3 PRACTICAL EVALUATION MODAL (DOJO TRAINER VIEW) */}
+      {enableTrainerControls && activeEvaluationTrainee && (
+        <div
+          className="fixed inset-0 z-[500] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setActiveEvaluationTrainee(null)}
+        >
+          <div
+            className="relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Day 3 Practical Evaluation Sheet
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  {activeEvaluationTrainee.empName ||
+                    activeEvaluationTrainee.name ||
+                    "Trainee"}{" "}
+                  <span className="text-xs font-medium text-slate-500">
+                    ({resolveTraineeId(activeEvaluationTrainee)})
+                  </span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveEvaluationTrainee(null)}
+                aria-label="Close Practical Evaluation Sheet"
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 sm:p-6">
+              {(() => {
+                const existingEval = getTraineePracticalEvaluation(
+                  activeEvaluationTrainee,
+                  evaluationMap
+                );
+                const currentUser = getUser();
+                const trainerActor =
+                  currentUser?.empName ||
+                  currentUser?.name ||
+                  currentUser?.username ||
+                  "Dojo Trainer";
+                const defaultDetails = existingEval?.details || {
+                  name:
+                    activeEvaluationTrainee.empName ||
+                    activeEvaluationTrainee.name ||
+                    "",
+                  date: new Date().toISOString().slice(0, 10),
+                  type: "Day 3",
+                  partName: "",
+                  processName: "",
+                };
+
+                return (
+                  <PracticalEvaluation
+                    key={resolveTraineeId(activeEvaluationTrainee)}
+                    initialDetails={defaultDetails}
+                    initialRows={existingEval?.rows || null}
+                    submittedMeta={existingEval}
+                    submitLabel={
+                      existingEval ? "Update Evaluation" : "Submit Evaluation"
+                    }
+                    onCancel={() => setActiveEvaluationTrainee(null)}
+                    onSubmit={(payload) => {
+                      const nextMap = saveTraineePracticalEvaluation(
+                        activeEvaluationTrainee,
+                        payload,
+                        trainerActor
+                      );
+                      setEvaluationMap(nextMap);
+                      const tName =
+                        activeEvaluationTrainee.empName ||
+                        activeEvaluationTrainee.name ||
+                        resolveTraineeId(activeEvaluationTrainee);
+                      showSuccess(
+                        `Day 3 Practical Evaluation ${existingEval ? "updated" : "submitted"} for ${tName}.`
+                      );
+                      setActiveEvaluationTrainee(null);
+                    }}
+                  />
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ASSIGN DEPARTMENT & ONBOARDING MODAL (FOR COMPLETED TRAINEES) */}
       {assignModalOpen && assignTarget && (
@@ -2688,7 +3006,23 @@ const TraineeEmployees = ({
                       setAssignModalError("");
                     }}
                     disabled={assigningDept}
-                    placeholder="e.g. EMP1045"
+                    placeholder="e.g. 12345"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Card Number
+                  </label>
+                  <input
+                    type="text"
+                    value={assignForm.cardNo}
+                    onChange={(e) =>
+                      setAssignForm((prev) => ({ ...prev, cardNo: e.target.value }))
+                    }
+                    disabled={assigningDept}
+                    placeholder="e.g. 00012345"
                     className={inputClass}
                   />
                 </div>
@@ -3173,30 +3507,14 @@ const TraineeEmployees = ({
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Training Status
                   </label>
-                  <div className="relative">
-                    <select
-                      value={form.trainingStatus || "In Progress"}
-                      onChange={(e) => {
-                        const nextStatus = e.target.value;
-                        setForm((prev) => ({
-                          ...prev,
-                          trainingStatus: nextStatus,
-                          trainingDay:
-                            nextStatus === "Completed" ? "Day 3" : prev.trainingDay,
-                        }));
-                      }}
-                      className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
-                    >
-                      {TRAINING_STATUS_OPTIONS.map((statusOpt) => (
-                        <option key={statusOpt} value={statusOpt}>
-                          {statusOpt}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
-                      <ChevronDown size={16} />
-                    </div>
-                  </div>
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={form.trainingStatus || "In Progress"}
+                    title="Training completion is managed by the Dojo Trainer"
+                    className={inputClass}
+                  />
                 </div>
 
                 {TRAINEE_MODAL_FIELDS.map((field) => (
@@ -3305,6 +3623,13 @@ const TraineeEmployees = ({
           </div>
         </div>
       )}
+
+      {/* Answer Keys Modal */}
+      <TraineeAnswerKeysModal
+        isOpen={answerKeysModalOpen}
+        onClose={() => setAnswerKeysModalOpen(false)}
+        onSaved={(msg) => showSuccess(msg)}
+      />
 
     </div>
   );

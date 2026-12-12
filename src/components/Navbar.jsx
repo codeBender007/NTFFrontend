@@ -3,7 +3,7 @@ import { Menu, X, User, LogOut } from 'lucide-react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { InLMSLayoutContext } from '@/layouts/LMSLayoutContext.js'
 import { useSidebar } from '@/contexts/SidebarContext.jsx'
-import { getUser, clearSession } from '@/features/auth/utils/authStorage.js'
+import { getUser, clearSession, isDojoTrainer, isThreeDayTrainee } from '@/features/auth/utils/authStorage.js'
 import { lmsMenus } from '@/features/lms/data/LMSMenu.jsx'
 
 function Navbar({ onToggleSidebar, isSidebarOpen, title, children }) {
@@ -107,6 +107,16 @@ function Navbar({ onToggleSidebar, isSidebarOpen, title, children }) {
     if (path.includes('/supervisor/edit')) return 'Edit Question Paper'
     if (path.startsWith('/supervisor')) return 'Create Question Paper'
 
+    // 6. Dojo Trainer Portal pages
+    if (path.includes('/dojo-trainer/dojo-management')) return 'Dojo Management'
+    if (path.includes('/dojo-trainer/submitted-papers')) return 'Submitted Papers'
+    if (path.includes('/dojo-trainer/question-papers')) return 'Question Papers'
+    if (path.startsWith('/dojo-trainer')) return 'Dojo Trainees'
+
+    // 7. 3-Day Training Portal (Dojo Trainee)
+    if (path.includes('/trainee/results')) return 'Exam Results'
+    if (path.startsWith('/trainee')) return '3-Day Training Portal'
+
     return 'Dashboard'
   }
 
@@ -120,17 +130,33 @@ function Navbar({ onToggleSidebar, isSidebarOpen, title, children }) {
     return ''
   }
 
-  const displayName =
-    toSafeText(user?.username) ||
-    toSafeText(user?.payCode) ||
-    toSafeText(user?.name) ||
-    toSafeText(user?.empName) ||
-    'ADMIN-001'
-  const rawRoleText =
-    toSafeText(user?.role) ||
-    toSafeText(user?.roleName) ||
-    toSafeText(user?.designation) ||
-    'Administrator'
+  const isTraineeUser = isThreeDayTrainee(user)
+  const displayName = isTraineeUser
+    ? toSafeText(user?.empName) ||
+      toSafeText(user?.name) ||
+      toSafeText(user?.username) ||
+      'Trainee'
+    : isDojoTrainer(user)
+      ? toSafeText(user?.empName) ||
+        toSafeText(user?.emp_name) ||
+        toSafeText(user?.name) ||
+        toSafeText(user?.username) ||
+        'Dojo Trainer'
+      : toSafeText(user?.username) ||
+        toSafeText(user?.payCode) ||
+        toSafeText(user?.name) ||
+        toSafeText(user?.empName) ||
+        'ADMIN-001'
+  const rawRoleText = isTraineeUser
+    ? `${toSafeText(user?.traineeId || user?.payCode || user?.id || 'ID')} • ${
+        toSafeText(user?.trainingStatus) || 'Under 3 Days Training'
+      }`
+    : isDojoTrainer(user)
+      ? toSafeText(user?.designation) || 'Dojo Trainer'
+      : toSafeText(user?.role) ||
+        toSafeText(user?.roleName) ||
+        toSafeText(user?.designation) ||
+        'Administrator'
   const deptText =
     toSafeText(user?.departmentName) ||
     (typeof user?.department === 'string' && !/^\d+$/.test(user.department.trim())
