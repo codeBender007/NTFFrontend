@@ -616,6 +616,9 @@ export const saveUserLocalOverride = (user) => {
     const overrides = getUserLocalOverrides();
     const uId = user.id != null ? String(user.id) : null;
     const uPayCode = user.payCode ? String(user.payCode).trim() : null;
+    const uPrevPayCode = user.previousPayCode
+      ? String(user.previousPayCode).trim()
+      : null;
     const uEmail = user.email ? String(user.email).trim().toLowerCase() : null;
     const uName = (user.empName || user.name || "").trim().toLowerCase();
 
@@ -631,6 +634,10 @@ export const saveUserLocalOverride = (user) => {
     if (uPayCode) {
       overrides[`payCode_${uPayCode}`] = entry;
       overrides[uPayCode] = entry;
+    }
+    if (uPrevPayCode && uPrevPayCode !== uPayCode) {
+      overrides[`payCode_${uPrevPayCode}`] = entry;
+      overrides[uPrevPayCode] = entry;
     }
     if (uEmail) {
       overrides[`email_${uEmail}`] = entry;
@@ -683,16 +690,36 @@ export const applyUserLocalOverrides = (usersList = []) => {
       .filter(Boolean),
   );
 
+  const seenEmails = new Set(
+    updatedList
+      .map((u) => (u?.email ? String(u.email).trim().toLowerCase() : ""))
+      .filter(Boolean),
+  );
+  const seenNames = new Set(
+    updatedList
+      .map((u) => (u?.empName || u?.name || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+
   const appendedLocalUsers = [];
   Object.values(overrides).forEach((entry) => {
     if (!entry || typeof entry !== "object" || !entry._localAdded) return;
     const eId = entry.id != null ? String(entry.id) : "";
     const ePayCode = entry.payCode ? String(entry.payCode).trim().toLowerCase() : "";
-    if ((eId && seenIds.has(eId)) || (ePayCode && seenPayCodes.has(ePayCode))) {
+    const eEmail = entry.email ? String(entry.email).trim().toLowerCase() : "";
+    const eName = (entry.empName || entry.name || "").trim().toLowerCase();
+    if (
+      (eId && seenIds.has(eId)) ||
+      (ePayCode && seenPayCodes.has(ePayCode)) ||
+      (eEmail && seenEmails.has(eEmail)) ||
+      (eName && seenNames.has(eName))
+    ) {
       return;
     }
     if (eId) seenIds.add(eId);
     if (ePayCode) seenPayCodes.add(ePayCode);
+    if (eEmail) seenEmails.add(eEmail);
+    if (eName) seenNames.add(eName);
     appendedLocalUsers.push({
       ...entry,
       sno: updatedList.length + appendedLocalUsers.length + 1,

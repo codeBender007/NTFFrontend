@@ -30,7 +30,7 @@ export default function DojoTrainerLayout() {
         {/* Left Dojo Trainer Sidebar */}
         <Sidebar
           menu={dojoTrainerMenus}
-          homePath="/dojo-trainer/trainees"
+          homePath="/dojo-trainer/dojo-management"
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           onLogout={handleLogout}

@@ -483,15 +483,32 @@ export const isEmployee = (targetUser = null) => {
   }
   const user = targetUser || getUser();
   if (!user) return false;
+  if (isThreeDayTrainee(user)) return false;
   const role = extractRoleString(user.role).toUpperCase();
   const roleName = toCleanString(user.roleName || user.role_name).toUpperCase();
-  return (
+  if (
     role === "OPERATOR" ||
     role === "EMPLOYEE" ||
     roleName === "OPERATOR" ||
     roleName === "EMPLOYEE" ||
     user.isEmployee === true
-  );
+  ) {
+    return true;
+  }
+
+  const desig = toCleanString(user.designation).toLowerCase();
+  const privilegedOrTrainee = new Set([
+    "admin",
+    "super admin",
+    "superadmin",
+    "super_admin",
+    "administrator",
+    "supervisor",
+    "dojo trainer",
+    "dojo_trainer",
+    "trainee",
+  ]);
+  return Boolean(desig && !privilegedOrTrainee.has(desig));
 };
 
 /**
@@ -614,6 +631,9 @@ export const isThreeDayTrainee = (targetUser = null) => {
   }
   const user = targetUser || getUser();
   if (!user) return false;
+  if (user.isDepartmentAssigned === true) return false;
+  const designation = toCleanString(user.designation).toLowerCase();
+  if (designation === "trainee") return true;
   if (user.isThreeDayTrainee === true) return true;
   const role = extractRoleString(user.role).toLowerCase().replace(/[\s-]+/g, "_");
   const roleName = toCleanString(user.roleName || user.role_name)

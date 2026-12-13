@@ -33,6 +33,15 @@ import {
 import { useCascadingHierarchy } from "@/hooks/useCascadingHierarchy.js";
 
 const SHIFT_OPTIONS = ["Shift A", "Shift B", "Shift C", "General Shift"];
+const STANDARD_EMPLOYEE_DESIGNATIONS = [
+  "Operator",
+  "Assembler",
+  "Helper",
+  "Technician",
+  "Quality Inspector",
+  "Line Leader",
+  "Supervisor",
+];
 
 const inputClass =
   "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none transition focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:opacity-50";
@@ -289,9 +298,12 @@ export default function AssignDepartmentModal({
   const [subDepartments, setSubDepartments] = useState([]);
   const [lines, setLines] = useState([]);
   const [machines, setMachines] = useState([]);
+  const [designationOptions, setDesignationOptions] = useState(
+    STANDARD_EMPLOYEE_DESIGNATIONS
+  );
   const [loadingDropdowns, setLoadingDropdowns] = useState(false);
 
-  // Fetch hierarchy lookups when modal opens
+  // Fetch hierarchy lookups and non-Trainee designations when modal opens
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
@@ -306,7 +318,8 @@ export default function AssignDepartmentModal({
       LinesApi.getLines(),
       MachinesApi.getMachines(),
       PlantApi.getPlants(),
-    ]).then(([deptRes, subDeptRes, lineRes, machRes, plantRes]) => {
+      UserApi.getUsers({ limit: 5000 }),
+    ]).then(([deptRes, subDeptRes, lineRes, machRes, plantRes, usersRes]) => {
       if (cancelled) return;
 
       if (plantRes.status === "fulfilled") {
@@ -360,6 +373,22 @@ export default function AssignDepartmentModal({
             "machine_name",
           ])
         );
+      }
+      if (usersRes.status === "fulfilled") {
+        const existingUsers = extractUsersArray(usersRes.value?.data);
+        const seen = new Set(
+          STANDARD_EMPLOYEE_DESIGNATIONS.map((d) => d.toLowerCase())
+        );
+        const mergedDesigs = [...STANDARD_EMPLOYEE_DESIGNATIONS];
+        existingUsers.forEach((u) => {
+          const d = String(u?.designation || "").trim();
+          const lower = d.toLowerCase();
+          if (d && lower !== "trainee" && !seen.has(lower)) {
+            seen.add(lower);
+            mergedDesigs.push(d);
+          }
+        });
+        setDesignationOptions(mergedDesigs);
       }
       setLoadingDropdowns(false);
     });
@@ -546,8 +575,10 @@ export default function AssignDepartmentModal({
       setAssignModalError("Please select a valid Department for the chosen Plant.");
       return;
     }
-    if (!cleanDesignation) {
-      setAssignModalError("Designation / Role is required.");
+    if (!cleanDesignation || /^trainee$/i.test(cleanDesignation)) {
+      setAssignModalError(
+        "Please select a valid non-Trainee Designation / Role."
+      );
       return;
     }
     if (!cleanManager) {
@@ -687,64 +718,87 @@ export default function AssignDepartmentModal({
       }
 
       if (backendId === null && !persistedToBackend) {
+        // First locate the existing Users Table row by previous/new payCode, email, or name to update in place
+        let matchedExisting = null;
         try {
-          const createPayload = buildUserPayloadFromTrainee(
-            mergedTraineeForUsers,
-            lookups,
-            false
+          const listRes = await UserApi.getUsers({ limit: 5000 });
+          const existingList = extractUsersArray(listRes?.data).map(
+            mapUserFromApi
           );
-          const res = await UserApi.createUser(createPayload);
-          if (res?.data) {
-            apiUser = mapUserFromApi(res.data);
-            backendId = apiUser.id ?? null;
+          const prevPay = String(trainee.payCode || trainee.paycode || "")
+            .trim()
+            .toLowerCase();
+          const targetPay = cleanPayCode.toLowerCase();
+          const targetEmail = cleanEmail.toLowerCase();
+          const targetName = cleanName.toLowerCase();
+          matchedExisting =
+            existingList.find((u) => {
+              const uPay = String(u.payCode || "").trim().toLowerCase();
+              return (
+                (prevPay && uPay === prevPay) ||
+                (targetPay && uPay === targetPay)
+              );
+            }) ||
+            existingList.find(
+              (u) =>
+                targetEmail &&
+                String(u.email || "").trim().toLowerCase() === targetEmail
+            ) ||
+            existingList.find(
+              (u) =>
+                targetName &&
+                String(u.empName || u.name || "").trim().toLowerCase() ===
+                  targetName
+            ) ||
+            null;
+        } catch (lookupErr) {
+          if (!trainee.isMockSeed) {
+            console.warn("Could not look up existing user for in-place update:", lookupErr?.message);
           }
-          persistedToBackend = true;
-        } catch (createErr) {
-          if (createErr?.response?.status === 401) throw createErr;
-          const status = createErr?.response?.status;
-          if (status === 400 || status === 409 || status === 422) {
-            let matchedExisting = null;
-            try {
-              const listRes = await UserApi.getUsers({ limit: 5000 });
-              const existingList = extractUsersArray(listRes?.data).map(
-                mapUserFromApi
-              );
-              const targetPay = cleanPayCode.toLowerCase();
-              matchedExisting = existingList.find(
-                (u) =>
-                  targetPay &&
-                  String(u.payCode || "").trim().toLowerCase() === targetPay
-              );
-            } catch (lookupErr) {
-              if (!trainee.isMockSeed) throw lookupErr;
+        }
+
+        if (matchedExisting?.id != null) {
+          try {
+            backendId = Number(matchedExisting.id);
+            const updatePayload = buildUserPayloadFromTrainee(
+              { ...matchedExisting, ...mergedTraineeForUsers, id: backendId },
+              lookups,
+              true
+            );
+            const res = await UserApi.updateUser(backendId, updatePayload);
+            if (res?.data) {
+              apiUser = mapUserFromApi(res.data);
             }
-            if (matchedExisting?.id != null) {
-              backendId = Number(matchedExisting.id);
-              const updatePayload = buildUserPayloadFromTrainee(
-                { ...matchedExisting, ...mergedTraineeForUsers, id: backendId },
-                lookups,
-                true
-              );
-              const res = await UserApi.updateUser(backendId, updatePayload);
-              if (res?.data) {
-                apiUser = mapUserFromApi(res.data);
-              }
-              persistedToBackend = true;
-            } else if (trainee.isMockSeed) {
+            persistedToBackend = true;
+          } catch (updateMatchedErr) {
+            if (updateMatchedErr?.response?.status === 401) throw updateMatchedErr;
+            if (!trainee.isMockSeed && updateMatchedErr?.response) {
+              throw updateMatchedErr;
+            }
+          }
+        } else {
+          try {
+            const createPayload = buildUserPayloadFromTrainee(
+              mergedTraineeForUsers,
+              lookups,
+              false
+            );
+            const res = await UserApi.createUser(createPayload);
+            if (res?.data) {
+              apiUser = mapUserFromApi(res.data);
+              backendId = apiUser.id ?? null;
+            }
+            persistedToBackend = true;
+          } catch (createErr) {
+            if (createErr?.response?.status === 401) throw createErr;
+            if (trainee.isMockSeed || !createErr?.response) {
               console.warn(
-                "Falling back to local Users sync for mock trainee:",
+                "Falling back to local Users sync for mock/offline trainee:",
                 createErr?.message
               );
             } else {
               throw createErr;
             }
-          } else if (trainee.isMockSeed || !createErr?.response) {
-            console.warn(
-              "Falling back to local Users sync for mock/offline trainee:",
-              createErr?.message
-            );
-          } else {
-            throw createErr;
           }
         }
       }
@@ -762,6 +816,7 @@ export default function AssignDepartmentModal({
         empName: cleanName,
         name: cleanName,
         payCode: cleanPayCode,
+        previousPayCode: trainee.payCode || trainee.paycode || "",
         cardNo: cleanCardNo,
         cardNumber: cleanCardNo,
         email: cleanEmail,
@@ -987,20 +1042,30 @@ export default function AssignDepartmentModal({
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                 Designation / Role <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="text"
-                value={assignForm.designation}
-                onChange={(e) => {
-                  setAssignForm((prev) => ({
-                    ...prev,
-                    designation: e.target.value,
-                  }));
-                  setAssignModalError("");
-                }}
-                disabled={assigningDept}
-                placeholder="e.g. Operator"
-                className={inputClass}
-              />
+              <div className="relative">
+                <select
+                  value={assignForm.designation}
+                  onChange={(e) => {
+                    setAssignForm((prev) => ({
+                      ...prev,
+                      designation: e.target.value,
+                    }));
+                    setAssignModalError("");
+                  }}
+                  disabled={assigningDept}
+                  className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
+                >
+                  <option value="">Select designation</option>
+                  {designationOptions.map((desig) => (
+                    <option key={desig} value={desig}>
+                      {desig}
+                    </option>
+                  ))}
+                </select>
+                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
+                  <ChevronDown size={16} />
+                </div>
+              </div>
             </div>
 
             <div>

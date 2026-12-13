@@ -81,7 +81,7 @@ export default function DojoQuestionPapersPage() {
       <div className="bg-[#0b295c] text-white rounded-xl px-5 py-3.5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-base sm:text-xl font-bold font-serif tracking-tight text-white">
-            Question Papers
+            Edit Question Papers
           </h2>
           <p className="text-xs text-sky-100/85 mt-0.5">
             Manage Day 1 and Day 2 question papers and answer keys synced with the Trainee Portal
@@ -121,6 +121,7 @@ export default function DojoQuestionPapersPage() {
                 <th className="px-5 py-3">Training Day</th>
                 <th className="px-5 py-3">Paper Title</th>
                 <th className="px-5 py-3">Total Questions</th>
+                <th className="px-5 py-3">Allotted Time</th>
                 <th className="px-5 py-3">Last Updated</th>
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
@@ -141,6 +142,9 @@ export default function DojoQuestionPapersPage() {
                   </td>
                   <td className="px-5 py-3.5 text-slate-700 font-medium">
                     {paper.totalQuestions} Questions ({paper.totalMarks} Marks)
+                  </td>
+                  <td className="px-5 py-3.5 text-slate-700 font-semibold whitespace-nowrap">
+                    {paper.allottedTime || paper.duration || 30} Mins
                   </td>
                   <td className="px-5 py-3.5 text-slate-500 text-xs whitespace-nowrap">
                     {paper.updatedAt ? (

@@ -6,6 +6,33 @@ import {
 
 export const DOJO_DAY_PAPERS_STORAGE_KEY = "ntf_dojo_day_papers_v1";
 export const DOJO_DAY_PAPER_EVENT = "ntf:dojo-day-papers-updated";
+export const DEFAULT_ALLOTTED_MINUTES = 30;
+
+export function resolvePaperAllottedMinutes(source, fallback = DEFAULT_ALLOTTED_MINUTES) {
+  if (!source || typeof source !== "object") return fallback;
+  const candidates = [
+    source.allottedTime,
+    source.duration,
+    source.durationMinutes,
+    source.timeLimit,
+    source.meta?.allottedTime,
+    source.meta?.duration,
+    source.meta?.durationMinutes,
+    source.meta?.timeLimit,
+    source.raw?.allottedTime,
+    source.raw?.duration,
+    source.raw?.durationMinutes,
+    source.raw?.timeLimit,
+  ];
+  for (const val of candidates) {
+    if (val === undefined || val === null || val === "") continue;
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) {
+      return Math.round(num);
+    }
+  }
+  return fallback;
+}
 
 export const DAY_PAPER_CONFIGS = [
   { dayNumber: 1, dayKey: "day1", dayType: "DAY_1", level: "L0", label: "Day 1" },
@@ -85,6 +112,7 @@ export function getStoredDojoDayPaper(dayType = "DAY_1") {
   const stored = readStoredMap()[cfg.dayKey];
   if (!stored || !Array.isArray(stored.sections)) return null;
 
+  const allottedMinutes = resolvePaperAllottedMinutes(stored);
   const sections = hydrateSectionsWithAnswerKey(stored.sections, cfg.dayKey);
   const flattened = sections.flatMap((sec) =>
     (sec.questions || []).map((q) => ({
@@ -99,14 +127,34 @@ export function getStoredDojoDayPaper(dayType = "DAY_1") {
     dayNumber: cfg.dayNumber,
     dayType: cfg.dayType,
     level: stored.level || cfg.level,
+    allottedTime: allottedMinutes,
+    duration: allottedMinutes,
+    durationMinutes: allottedMinutes,
+    meta: {
+      ...(stored.meta || {}),
+      duration: allottedMinutes,
+      allottedTime: allottedMinutes,
+      durationMinutes: allottedMinutes,
+    },
     sections,
     raw: {
       ...(stored.raw || {}),
       day_type: cfg.dayType,
+      duration_label: `${allottedMinutes} मिनट`,
       sections,
       questions: flattened,
     },
   };
+}
+
+export function getDayPaperAllottedMinutes(dayNumber = 1) {
+  const num = normalizeDayNumber(dayNumber);
+  const stored = getStoredDojoDayPaper(`DAY_${num}`);
+  if (stored) {
+    return resolvePaperAllottedMinutes(stored);
+  }
+  const fallbackPaper = getDefaultDayPaper(`DAY_${num}`);
+  return resolvePaperAllottedMinutes(fallbackPaper);
 }
 
 /**
@@ -135,6 +183,7 @@ export function getDojoDayPapersList() {
       0
     );
 
+    const allottedMinutes = resolvePaperAllottedMinutes(basePaper);
     return {
       ...basePaper,
       id: basePaper.id || `dojo_${cfg.dayKey}`,
@@ -148,6 +197,15 @@ export function getDojoDayPapersList() {
         basePaper.meta?.headerTitle ||
         basePaper.title ||
         `DOJO TEST PAPER - ${cfg.label.toUpperCase()}`,
+      allottedTime: allottedMinutes,
+      duration: allottedMinutes,
+      durationMinutes: allottedMinutes,
+      meta: {
+        ...(basePaper.meta || {}),
+        duration: allottedMinutes,
+        allottedTime: allottedMinutes,
+        durationMinutes: allottedMinutes,
+      },
       totalQuestions,
       totalMarks,
       sections,
@@ -197,6 +255,7 @@ export function saveDojoDayPaper(dayNumber, { meta = {}, sections = [], level })
     0
   );
 
+  const allottedMinutes = resolvePaperAllottedMinutes(meta);
   const nowIso = new Date().toISOString();
   const paperRecord = {
     id: `dojo_${cfg.dayKey}`,
@@ -207,9 +266,15 @@ export function saveDojoDayPaper(dayNumber, { meta = {}, sections = [], level })
       meta?.testTitle ||
       meta?.headerTitle ||
       `DOJO TEST PAPER - ${cfg.label.toUpperCase()}`,
+    allottedTime: allottedMinutes,
+    duration: allottedMinutes,
+    durationMinutes: allottedMinutes,
     meta: {
       ...meta,
       level: level || cfg.level,
+      duration: allottedMinutes,
+      allottedTime: allottedMinutes,
+      durationMinutes: allottedMinutes,
     },
     totalQuestions,
     totalMarks,

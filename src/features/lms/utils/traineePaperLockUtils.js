@@ -30,11 +30,23 @@ export const getTraineeIdentityTokens = (trainee = {}) => {
     }
   };
 
+  const pushIdVariants = (raw) => {
+    if (raw === null || raw === undefined) return;
+    const clean = String(raw).trim().toLowerCase();
+    if (!clean || clean === "undefined" || clean === "null") return;
+    const stripped = clean.replace(/^trn[-_\s]*/i, "");
+    if (stripped && /^\d+$/.test(stripped)) {
+      pushToken("num", stripped);
+    }
+  };
+
   pushToken("key", trainee.traineeKey);
   pushToken("pay", trainee.payCode ?? trainee.paycode);
   pushToken("tid", trainee.traineeId ?? trainee.trainee_id);
   pushToken("uid", trainee.backendUserId ?? trainee.userId ?? trainee.id);
   pushToken("email", trainee.email);
+  pushIdVariants(trainee.payCode ?? trainee.paycode);
+  pushIdVariants(trainee.traineeId ?? trainee.trainee_id);
 
   return tokens;
 };

@@ -4,9 +4,13 @@ import { Mail, Lock, Eye, EyeOff, Loader2, ArrowRight, AlertCircle } from "lucid
 import AuthApi from "../services/AuthApi";
 import UserApi from "@/features/lms/services/UserApi.js";
 import {
+  findStoredTraineeRecord,
   mergeBackendUsersWithTrainees,
 } from "@/features/lms/utils/traineeUtils.js";
-import { applyRoleDesignationOverrides } from "@/features/lms/utils/userUtils.js";
+import {
+  applyRoleDesignationOverrides,
+  applyUserLocalOverrides,
+} from "@/features/lms/utils/userUtils.js";
 import {
   saveSession,
   saveEmployeeSession,
@@ -80,7 +84,23 @@ export default function Login() {
         });
         saveSession(res.data);
 
-        if (isDojoTrainer()) {
+        // Hydrate any in-place Users Table / Dojo Trainer promotion updates into the active session
+        const sessionUser = getUser();
+        if (sessionUser) {
+          const overridden = applyUserLocalOverrides([sessionUser])[0];
+          const storedTrainee = findStoredTraineeRecord(overridden || sessionUser);
+          const mergedUpdates = {
+            ...(overridden || {}),
+            ...(storedTrainee?.isDepartmentAssigned ? storedTrainee : {}),
+          };
+          if (Object.keys(mergedUpdates).length > 0) {
+            updateStoredUser(mergedUpdates);
+          }
+        }
+
+        if (isThreeDayTrainee()) {
+          navigate("/trainee", { replace: true });
+        } else if (isDojoTrainer()) {
           navigate("/dojo-trainer", { replace: true });
         } else if (isSupervisor()) {
           const currentSup = getUser();
@@ -132,7 +152,10 @@ export default function Login() {
       }
 
       const storedTrainees = mergeBackendUsersWithTrainees([]);
-      const loginCandidates = [...liveUsers, ...storedTrainees];
+      const overriddenLiveUsers = applyUserLocalOverrides(
+        Array.isArray(liveUsers) ? liveUsers : []
+      );
+      const loginCandidates = [...overriddenLiveUsers, ...storedTrainees];
 
       const matchedDojoTrainer = liveUsers.find((u) => {
         const designationNorm = String(u?.designation || "")
@@ -239,9 +262,11 @@ export default function Login() {
           .replace(/\s+/g, " ")
           .toLowerCase();
       const normalizedInputName = normalizeNameStr(trimmedInput);
-      const pwdLower = trimmedPassword.toLowerCase();
 
       const matchedDojoTrainee = dojoTrainees.find((t) => {
+        const desigNorm = String(t?.designation || "").trim().toLowerCase();
+        if (desigNorm !== "trainee" || t?.isDepartmentAssigned) return false;
+
         const candidateNames = [
           t?.empName,
           t?.emp_name,
@@ -255,21 +280,8 @@ export default function Login() {
 
         if (!candidateNames.includes(normalizedInputName)) return false;
 
-        const candidateIds = [
-          t?.traineeId,
-          t?.trainee_id,
-          t?.payCode,
-          t?.paycode,
-          t?.pay_code,
-          t?.empId,
-          t?.emp_id,
-          t?.id,
-          t?.backendUserId,
-        ]
-          .map((val) => String(val ?? "").trim().toLowerCase())
-          .filter(Boolean);
-
-        return candidateIds.includes(pwdLower);
+        const uPassword = String(t?.password ?? "").trim();
+        return Boolean(uPassword && uPassword === trimmedPassword);
       });
 
       if (matchedDojoTrainee) {
@@ -323,20 +335,37 @@ export default function Login() {
         return;
       }
 
+      const PRIVILEGED_ROLES = new Set([
+        "admin",
+        "super admin",
+        "superadmin",
+        "super_admin",
+        "administrator",
+        "supervisor",
+        "dojo trainer",
+        "dojo_trainer",
+        "trainee",
+      ]);
+
       const matchedOperator = loginCandidates.find((u) => {
         const designation = String(u?.designation || "").trim().toLowerCase();
-        const isEligibleRole = designation === "operator";
-        if (!isEligibleRole) return false;
+        const isEligibleEmployee =
+          Boolean(u?.isDepartmentAssigned) ||
+          (designation && !PRIVILEGED_ROLES.has(designation));
+        if (!isEligibleEmployee || designation === "trainee") return false;
 
+        const uPassword = String(u?.password ?? "").trim();
         const uPayCode = String(
           u?.payCode ?? u?.paycode ?? u?.traineeId ?? ""
         ).trim();
         const uTraineeId = String(u?.traineeId ?? "").trim();
         const pwdLower = trimmedPassword.toLowerCase();
-        if (
-          (!uPayCode || uPayCode.toLowerCase() !== pwdLower) &&
-          (!uTraineeId || uTraineeId.toLowerCase() !== pwdLower)
-        ) {
+        const pwdMatches =
+          (uPassword && uPassword === trimmedPassword) ||
+          (!uPassword &&
+            ((uPayCode && uPayCode.toLowerCase() === pwdLower) ||
+              (uTraineeId && uTraineeId.toLowerCase() === pwdLower)));
+        if (!pwdMatches) {
           return false;
         }
 
@@ -373,18 +402,24 @@ export default function Login() {
           username: resolvedName,
           payCode: resolvedPayCode,
           paycode: resolvedPayCode,
-          cardNo: matchedOperator.cardNo ?? "",
+          cardNo: matchedOperator.cardNo ?? matchedOperator.cardNumber ?? "",
+          cardNumber: matchedOperator.cardNumber ?? matchedOperator.cardNo ?? "",
+          skillLevel: matchedOperator.skillLevel || "Level 1",
           joiningDate: resolvedJoiningDate,
           dateOfJoining: resolvedJoiningDate,
           department:
             matchedOperator.departmentName ?? matchedOperator.department ?? "",
+          departmentId: matchedOperator.departmentId ?? null,
           subDepartment:
             matchedOperator.subDepartmentName ??
             matchedOperator.subDepartment ??
             "",
+          subDepartmentId: matchedOperator.subDepartmentId ?? null,
           line: matchedOperator.lineName ?? matchedOperator.line ?? "",
+          lineId: matchedOperator.lineId ?? null,
           machine:
             matchedOperator.machineName ?? matchedOperator.machine ?? "",
+          machineId: matchedOperator.machineId ?? null,
           shift: matchedOperator.shift ?? "",
           plant:
             matchedOperator.plantId != null
@@ -392,6 +427,7 @@ export default function Login() {
               : (matchedOperator.plant ?? ""),
           plantLocation: matchedOperator.plantLocation ?? "",
           designation: matchedOperator.designation ?? "Operator",
+          isDepartmentAssigned: Boolean(matchedOperator.isDepartmentAssigned),
           email: matchedOperator.email ?? "",
           mobileNo: matchedOperator.mobileNo ?? "",
           role: "OPERATOR",

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { X, FileText, KeyRound, ArrowLeft, CheckCircle2 } from "lucide-react";
+import { resolvePaperAllottedMinutes } from "../utils/dojoDayPapersStorage.js";
 
 function buildNumberedSections(sections = []) {
   let runningNum = 0;
@@ -35,6 +36,7 @@ function PreviewBody({ onClose, paper, dayLabel }) {
       s.questions.reduce((qSum, q) => qSum + (Number(q.marks) || 1), 0),
     0
   );
+  const allottedMinutes = resolvePaperAllottedMinutes(paper);
 
   const paperTitle =
     paper?.meta?.testTitle ||
@@ -71,7 +73,8 @@ function PreviewBody({ onClose, paper, dayLabel }) {
               <p className="text-xs text-blue-100/85 mt-0.5">
                 Live Question Paper Preview •{" "}
                 <strong className="text-white">{totalQuestions} Questions</strong>{" "}
-                ({totalMarks} Marks)
+                ({totalMarks} Marks) •{" "}
+                <strong className="text-white">{allottedMinutes} Mins</strong>
               </p>
             </div>
           </div>

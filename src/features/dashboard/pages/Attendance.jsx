@@ -28,6 +28,7 @@ import { validateExcelFile, exportRowsToExcel } from '@/utils/excelUtils'
 import { paginateRows } from '@/utils/paginationUtils'
 import UserApi from '@/features/lms/services/UserApi'
 import AttendanceApi from '../services/AttendanceApi'
+import { syncAbsentTraineesFromAttendanceRows } from '@/features/lms/utils/traineeUtils.js'
 import {
   ATTENDANCE_UPDATED_EVENT,
   DEFAULT_ATTENDANCE_DATE_COLUMNS,
@@ -451,9 +452,13 @@ export default function Attendance() {
           toDate: activeToDate,
         })
         setDateColumns(resolvedDateColumns)
-        setAttendanceRows(
-          mergeLogsIntoAttendanceRows(rawSummaryRows, rawLogRows, resolvedDateColumns)
+        const mergedRows = mergeLogsIntoAttendanceRows(
+          rawSummaryRows,
+          rawLogRows,
+          resolvedDateColumns
         )
+        setAttendanceRows(mergedRows)
+        syncAbsentTraineesFromAttendanceRows(mergedRows)
         setServerTotal(resolvedServerTotal)
       } catch (err) {
         if (seq !== fetchSeqRef.current) return

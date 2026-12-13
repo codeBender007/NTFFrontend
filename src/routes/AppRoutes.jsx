@@ -274,13 +274,13 @@ export default function AppRoutes() {
         {/* Dojo Trainer Protected Routes with persistent Sidebar + Navbar */}
         <Route element={<DojoTrainerProtectedRoute />}>
           <Route path="/dojo-trainer" element={<DojoTrainerLayout />}>
-            <Route index element={<Navigate to="/dojo-trainer/trainees" replace />} />
+            <Route index element={<Navigate to="/dojo-trainer/dojo-management" replace />} />
             <Route path="trainees" element={<DojoTraineesPage />} />
             <Route path="trainees/:daySlug" element={<DojoTraineesPage />} />
             <Route path="dojo-management" element={<DojoManagementPage />} />
             <Route path="question-papers" element={<DojoQuestionPapersPage />} />
             <Route path="submitted-papers" element={<DojoSubmittedPapersPage />} />
-            <Route path="*" element={<Navigate to="/dojo-trainer/trainees" replace />} />
+            <Route path="*" element={<Navigate to="/dojo-trainer/dojo-management" replace />} />
           </Route>
         </Route>
 

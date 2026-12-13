@@ -81,7 +81,12 @@ const BasicInformation = ({ onNext, initialData = {}, onChange }) => {
     machines: initialData.machines || "",
     machineId: initialData.machineId || "",
     levels: initialData.levels || "",
-    duration: initialData.duration || "",
+    duration:
+      initialData.duration ||
+      initialData.allottedTime ||
+      initialData.durationMinutes ||
+      initialData.timeLimit ||
+      "",
     passPercentage: initialData.passPercentage || "",
   });
 

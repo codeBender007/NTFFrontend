@@ -1,7 +1,7 @@
 import { useState } from "react";
 import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
 import PrintOutlinedIcon from "@mui/icons-material/PrintOutlined";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Lock } from "lucide-react";
 import logo from "../../../assets/images/NTF_logo_black.png";
 
 const EMPTY_ROW = {
@@ -38,7 +38,14 @@ const PracticalEvaluation = ({
   onCancel = null,
   submittedMeta = null,
   submitLabel = "Submit Evaluation",
+  readOnly = false,
 }) => {
+  const isReadOnly = Boolean(
+    readOnly ||
+      submittedMeta?.isPracticalSubmitted ||
+      submittedMeta?.practicalStatus === "Submitted"
+  );
+
   // Evaluation rows
   const [rows, setRows] = useState(() => normalizeRows(initialRows));
 
@@ -48,6 +55,7 @@ const PracticalEvaluation = ({
 
   // Change sheet details
   const handleDetailChange = (field) => (event) => {
+    if (isReadOnly) return;
     if (validationError) setValidationError("");
     setDetails({
       ...details,
@@ -57,6 +65,7 @@ const PracticalEvaluation = ({
 
   // Change evaluation row
   const handleRowChange = (index, field) => (event) => {
+    if (isReadOnly) return;
     if (validationError) setValidationError("");
     const updatedRows = rows.map((row, i) =>
       i === index ? { ...row, [field]: event.target.value } : row,
@@ -66,11 +75,12 @@ const PracticalEvaluation = ({
 
   // Add a new row
   const addRow = () => {
+    if (isReadOnly) return;
     setRows([...rows, { ...EMPTY_ROW }]);
   };
 
   const handleSubmit = () => {
-    if (typeof onSubmit !== "function") return;
+    if (isReadOnly || typeof onSubmit !== "function") return;
 
     if (!details.name.trim()) {
       setValidationError("Please enter the trainee Name before submitting.");
@@ -133,24 +143,32 @@ const PracticalEvaluation = ({
     <>
       {/* ACTION BAR */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {submittedMeta?.submittedAt ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
               <CheckCircle2 className="h-4 w-4" />
               Submitted on {new Date(submittedMeta.submittedAt).toLocaleString()}
             </span>
           ) : null}
+          {isReadOnly ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+              <Lock className="h-3.5 w-3.5" />
+              Read-Only (Locked)
+            </span>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={addRow}
-            className="flex cursor-pointer items-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
-          >
-            <AddOutlinedIcon sx={{ fontSize: 18 }} />
-            Add Row
-          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={addRow}
+              className="flex cursor-pointer items-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
+            >
+              <AddOutlinedIcon sx={{ fontSize: 18 }} />
+              Add Row
+            </button>
+          )}
 
           <button
             type="button"
@@ -167,11 +185,11 @@ const PracticalEvaluation = ({
               onClick={onCancel}
               className="flex cursor-pointer items-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
             >
-              Cancel
+              {isReadOnly ? "Close" : "Cancel"}
             </button>
           ) : null}
 
-          {typeof onSubmit === "function" ? (
+          {!isReadOnly && typeof onSubmit === "function" ? (
             <button
               type="button"
               onClick={handleSubmit}
@@ -233,7 +251,9 @@ const PracticalEvaluation = ({
                   type="text"
                   value={details.name}
                   onChange={handleDetailChange("name")}
-                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none"
+                  disabled={isReadOnly}
+                  readOnly={isReadOnly}
+                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none disabled:cursor-default disabled:text-black"
                 />
               </div>
 
@@ -247,7 +267,9 @@ const PracticalEvaluation = ({
                   type="text"
                   value={details.date}
                   onChange={handleDetailChange("date")}
-                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none"
+                  disabled={isReadOnly}
+                  readOnly={isReadOnly}
+                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none disabled:cursor-default disabled:text-black"
                 />
               </div>
             </div>
@@ -264,7 +286,9 @@ const PracticalEvaluation = ({
                   type="text"
                   value={details.type}
                   onChange={handleDetailChange("type")}
-                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none"
+                  disabled={isReadOnly}
+                  readOnly={isReadOnly}
+                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none disabled:cursor-default disabled:text-black"
                 />
               </div>
 
@@ -278,7 +302,9 @@ const PracticalEvaluation = ({
                   type="text"
                   value={details.partName}
                   onChange={handleDetailChange("partName")}
-                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none"
+                  disabled={isReadOnly}
+                  readOnly={isReadOnly}
+                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none disabled:cursor-default disabled:text-black"
                 />
               </div>
 
@@ -292,7 +318,9 @@ const PracticalEvaluation = ({
                   type="text"
                   value={details.processName}
                   onChange={handleDetailChange("processName")}
-                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none"
+                  disabled={isReadOnly}
+                  readOnly={isReadOnly}
+                  className="ml-3 w-full border-0 border-b border-dotted border-black bg-transparent px-1 text-sm outline-none disabled:cursor-default disabled:text-black"
                 />
               </div>
             </div>
@@ -367,7 +395,9 @@ const PracticalEvaluation = ({
                         type="text"
                         value={row.tactTime}
                         onChange={handleRowChange(index, "tactTime")}
-                        className="w-full border-0 bg-transparent text-center text-sm outline-none"
+                        disabled={isReadOnly}
+                        readOnly={isReadOnly}
+                        className="w-full border-0 bg-transparent text-center text-sm outline-none disabled:cursor-default disabled:text-black"
                       />
                     </td>
 
@@ -377,7 +407,9 @@ const PracticalEvaluation = ({
                         type="text"
                         value={row.actualTime}
                         onChange={handleRowChange(index, "actualTime")}
-                        className="w-full border-0 bg-transparent text-center text-sm outline-none"
+                        disabled={isReadOnly}
+                        readOnly={isReadOnly}
+                        className="w-full border-0 bg-transparent text-center text-sm outline-none disabled:cursor-default disabled:text-black"
                       />
                     </td>
 
@@ -389,7 +421,8 @@ const PracticalEvaluation = ({
                         value="OK"
                         checked={row.status === "OK"}
                         onChange={handleRowChange(index, "status")}
-                        className="h-4 w-4 cursor-pointer"
+                        disabled={isReadOnly}
+                        className={`h-4 w-4 ${isReadOnly ? "cursor-default" : "cursor-pointer"}`}
                       />
                     </td>
 
@@ -401,7 +434,8 @@ const PracticalEvaluation = ({
                         value="NG"
                         checked={row.status === "NG"}
                         onChange={handleRowChange(index, "status")}
-                        className="h-4 w-4 cursor-pointer"
+                        disabled={isReadOnly}
+                        className={`h-4 w-4 ${isReadOnly ? "cursor-default" : "cursor-pointer"}`}
                       />
                     </td>
                   </tr>

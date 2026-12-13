@@ -19,12 +19,14 @@ import {
   Hourglass,
   ClipboardCheck,
   Building2,
+  X,
 } from "lucide-react";
 import { getUser } from "@/features/auth/utils/authStorage.js";
 import {
   TRAINEE_RECORDS_UPDATED_EVENT,
   TRAINEE_STORAGE_KEY,
   findStoredTraineeRecord,
+  generateEmployeeCodesFromTrainee,
   getDaysSinceJoining,
   resolveTraineeSkillLevel,
 } from "@/features/lms/utils/traineeUtils.js";
@@ -50,9 +52,65 @@ import {
 import Day1QuestionPaper from "@/features/lms/components/Day1QuestionPaper.jsx";
 import Day2QuestionPaper from "@/features/lms/components/Day2QuestionPaper.jsx";
 import DynamicDayQuestionPaper from "@/features/lms/components/DynamicDayQuestionPaper.jsx";
+import PracticalEvaluation from "@/features/lms/components/PracticeEvaluationSheet.jsx";
+import {
+  DOJO_DAY_PAPERS_STORAGE_KEY,
+  DOJO_DAY_PAPER_EVENT,
+  getDayPaperAllottedMinutes,
+} from "@/features/dojoTrainer/utils/dojoDayPapersStorage.js";
 import SubmittedPaperPreviewModal from "../components/SubmittedPaperPreviewModal.jsx";
 
-const EXAM_DURATION_SECONDS = 30 * 60; // 30 minutes
+const ACTIVE_EXAM_TIMER_STORAGE_KEY = "ntf_trainee_active_exam_timer_v1";
+
+function getActiveTimerKey(traineeId, dayNumber) {
+  return `${String(traineeId || "trainee").trim().toLowerCase()}_day${dayNumber}`;
+}
+
+function readActiveExamTimer(traineeId, dayNumber) {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(ACTIVE_EXAM_TIMER_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const entry = parsed?.[getActiveTimerKey(traineeId, dayNumber)];
+    if (!entry || !entry.endsAt) return null;
+    const remaining = Math.ceil((Number(entry.endsAt) - Date.now()) / 1000);
+    return remaining > 0 ? { ...entry, remainingSeconds: remaining } : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeActiveExamTimer(traineeId, dayNumber, durationSeconds) {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = localStorage.getItem(ACTIVE_EXAM_TIMER_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const next = parsed && typeof parsed === "object" ? { ...parsed } : {};
+    next[getActiveTimerKey(traineeId, dayNumber)] = {
+      startedAt: Date.now(),
+      durationSeconds,
+      endsAt: Date.now() + durationSeconds * 1000,
+    };
+    localStorage.setItem(ACTIVE_EXAM_TIMER_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearActiveExamTimer(traineeId, dayNumber) {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = localStorage.getItem(ACTIVE_EXAM_TIMER_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      delete parsed[getActiveTimerKey(traineeId, dayNumber)];
+      localStorage.setItem(ACTIVE_EXAM_TIMER_STORAGE_KEY, JSON.stringify(parsed));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const DAY_META = {
   1: {
@@ -120,13 +178,22 @@ export default function TraineeDashboard({ activeView = "exam" }) {
   const [practicalEval, setPracticalEval] = useState(() =>
     getTraineePracticalEvaluation(user, getPracticalEvaluationMap())
   );
-  const [examStarted, setExamStarted] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(EXAM_DURATION_SECONDS);
+  const [allottedMinutes, setAllottedMinutes] = useState(() =>
+    getDayPaperAllottedMinutes(dayNumber)
+  );
+  const [examStarted, setExamStarted] = useState(() =>
+    Boolean(readActiveExamTimer(traineeId, dayNumber))
+  );
+  const [secondsLeft, setSecondsLeft] = useState(() => {
+    const active = readActiveExamTimer(traineeId, dayNumber);
+    return active ? active.remainingSeconds : getDayPaperAllottedMinutes(dayNumber) * 60;
+  });
   const [previewModal, setPreviewModal] = useState({
     isOpen: false,
     submission: null,
     dayNumber: 1,
   });
+  const [practicalPreviewOpen, setPracticalPreviewOpen] = useState(false);
 
   const savedSubmission = submissionsByDay[dayNumber] || null;
 
@@ -145,6 +212,15 @@ export default function TraineeDashboard({ activeView = "exam" }) {
       setPracticalEval(
         getTraineePracticalEvaluation(getUser(), getPracticalEvaluationMap())
       );
+    const syncAllottedTime = () => {
+      const nextMinutes = getDayPaperAllottedMinutes(dayNumber);
+      setAllottedMinutes(nextMinutes);
+      setSecondsLeft((prev) => {
+        const active = readActiveExamTimer(traineeId, dayNumber);
+        if (active) return active.remainingSeconds;
+        return examStarted ? prev : nextMinutes * 60;
+      });
+    };
     const handleStorage = (e) => {
       if (e.key === TRAINEE_PAPER_UNLOCK_STORAGE_KEY) {
         syncUnlocks();
@@ -158,17 +234,22 @@ export default function TraineeDashboard({ activeView = "exam" }) {
       if (e.key === PRACTICAL_EVALUATION_STORAGE_KEY) {
         syncPracticalEval();
       }
+      if (e.key === DOJO_DAY_PAPERS_STORAGE_KEY) {
+        syncAllottedTime();
+      }
     };
     const syncAll = () => {
       syncUnlocks();
       syncSubmissions();
       syncTraineeRecord();
       syncPracticalEval();
+      syncAllottedTime();
     };
     window.addEventListener(TRAINEE_PAPER_UNLOCK_EVENT, syncUnlocks);
     window.addEventListener(TRAINEE_SUBMISSION_EVENT, syncSubmissions);
     window.addEventListener(TRAINEE_RECORDS_UPDATED_EVENT, syncTraineeRecord);
     window.addEventListener(PRACTICAL_EVALUATION_EVENT, syncPracticalEval);
+    window.addEventListener(DOJO_DAY_PAPER_EVENT, syncAllottedTime);
     window.addEventListener("storage", handleStorage);
     window.addEventListener("focus", syncAll);
     return () => {
@@ -176,10 +257,11 @@ export default function TraineeDashboard({ activeView = "exam" }) {
       window.removeEventListener(TRAINEE_SUBMISSION_EVENT, syncSubmissions);
       window.removeEventListener(TRAINEE_RECORDS_UPDATED_EVENT, syncTraineeRecord);
       window.removeEventListener(PRACTICAL_EVALUATION_EVENT, syncPracticalEval);
+      window.removeEventListener(DOJO_DAY_PAPER_EVENT, syncAllottedTime);
       window.removeEventListener("storage", handleStorage);
       window.removeEventListener("focus", syncAll);
     };
-  }, []);
+  }, [dayNumber, traineeId, examStarted]);
 
   const unlockState = getTraineeDayUnlockState(user, dayNumber, unlockMap);
   const isUnlocked = Boolean(unlockState.unlocked);
@@ -202,6 +284,20 @@ export default function TraineeDashboard({ activeView = "exam" }) {
     storedTrainee || user || {},
     isDay3TrainingCompleted
   );
+
+  const promotedEmployeeDetails = useMemo(() => {
+    if (!storedTrainee?.isDepartmentAssigned) return null;
+    const generated = generateEmployeeCodesFromTrainee(storedTrainee);
+    return {
+      department: storedTrainee.department || "Assigned",
+      payCode: storedTrainee.payCode || generated.payCode || "—",
+      cardNo:
+        storedTrainee.cardNo ||
+        storedTrainee.cardNumber ||
+        generated.cardNo ||
+        "—",
+    };
+  }, [storedTrainee]);
 
   const practicalEvalSummary = useMemo(() => {
     if (!practicalEval) return null;
@@ -252,7 +348,11 @@ export default function TraineeDashboard({ activeView = "exam" }) {
   const handleStartExam = () => {
     autoSubmitTriggeredRef.current = false;
     lastSubmissionModeRef.current = "Manual";
-    setSecondsLeft(EXAM_DURATION_SECONDS);
+    const latestMinutes = getDayPaperAllottedMinutes(dayNumber);
+    const totalSeconds = latestMinutes * 60;
+    setAllottedMinutes(latestMinutes);
+    writeActiveExamTimer(traineeId, dayNumber, totalSeconds);
+    setSecondsLeft(totalSeconds);
     setExamStarted(true);
   };
 
@@ -273,13 +373,14 @@ export default function TraineeDashboard({ activeView = "exam" }) {
         participantInfo: details?.participantInfo || null,
       });
 
+      clearActiveExamTimer(traineeId, dayNumber);
       setSubmissionsByDay((prev) => ({
         ...prev,
         [dayNumber]: record,
       }));
       setExamStarted(false);
     },
-    [user, dayNumber, dayMeta.title]
+    [user, traineeId, dayNumber, dayMeta.title]
   );
 
   const initialInfo = useMemo(
@@ -393,8 +494,12 @@ export default function TraineeDashboard({ activeView = "exam" }) {
               const meta = DAY_META[d];
               const sub = submissionsByDay[d];
               const isDay3CompletedCard = d === 3 && isDay3TrainingCompleted;
+              const isDay3PracticalSubmittedCard =
+                d === 3 && !isDay3CompletedCard && Boolean(practicalEvalSummary);
               const isEvaluated = Boolean(sub?.isEvaluated);
-              const isPendingReview = Boolean(sub && !isEvaluated && !isDay3CompletedCard);
+              const isPendingReview = Boolean(
+                sub && !isEvaluated && !isDay3CompletedCard && !isDay3PracticalSubmittedCard
+              );
               const isPassed = (isEvaluated && sub?.passed === true) || isDay3CompletedCard;
               const isFailed = !isDay3CompletedCard && isEvaluated && sub?.passed === false;
 
@@ -412,6 +517,11 @@ export default function TraineeDashboard({ activeView = "exam" }) {
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
                           <CheckCircle2 className="w-3 h-3" />
                           PASSED • Training Completed
+                        </span>
+                      ) : isDay3PracticalSubmittedCard ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[11px] font-bold text-[#0284c7]">
+                          <ClipboardCheck className="w-3 h-3" />
+                          Practical Submitted
                         </span>
                       ) : isPassed ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
@@ -452,13 +562,32 @@ export default function TraineeDashboard({ activeView = "exam" }) {
                           <span>Day 3 Passed — Training Completed</span>
                         </p>
                         <p className="text-emerald-800/90 mt-1 leading-relaxed">
-                          Your 3-day DOJO training has been marked as completed by your Dojo Trainer.
+                          Training Status: <strong>Training Completed</strong> • Skill Level: <strong>{displaySkillLevel}</strong>
                         </p>
-                        {storedTrainee?.isDepartmentAssigned && storedTrainee?.department && (
-                          <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-white border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
-                            <Building2 className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Assigned Department: {storedTrainee.department}</span>
-                          </p>
+                        {promotedEmployeeDetails && (
+                          <div className="mt-2.5 rounded-lg bg-white border border-emerald-200 p-2.5 text-[11px] text-slate-700 space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1 font-semibold text-emerald-800">
+                                <Building2 className="w-3.5 h-3.5 text-emerald-600" />
+                                Department
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                {promotedEmployeeDetails.department}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-slate-500">Pay Code</span>
+                              <span className="font-mono font-bold text-slate-900">
+                                {promotedEmployeeDetails.payCode}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-slate-500">Card Number</span>
+                              <span className="font-mono font-bold text-slate-900">
+                                {promotedEmployeeDetails.cardNo}
+                              </span>
+                            </div>
+                          </div>
                         )}
                       </div>
 
@@ -487,6 +616,61 @@ export default function TraineeDashboard({ activeView = "exam" }) {
                           </div>
                         </div>
                       )}
+
+                      {practicalEval && (
+                        <button
+                          type="button"
+                          onClick={() => setPracticalPreviewOpen(true)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-[#0b295c] hover:text-white hover:border-[#0b295c] text-xs font-semibold text-slate-700 transition cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Preview Practical Sheet</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : isDay3PracticalSubmittedCard ? (
+                    <div className="space-y-3 pt-3 border-t border-slate-100">
+                      <div className="rounded-xl bg-sky-50/80 border border-sky-200 p-3.5 text-xs text-slate-800">
+                        <p className="font-bold text-[#0b295c] flex items-center gap-1.5">
+                          <ClipboardCheck className="w-4 h-4 text-[#0284c7] shrink-0" />
+                          <span>Practical Evaluation Submitted</span>
+                        </p>
+                        <p className="text-slate-600 mt-1 leading-relaxed">
+                          Training Status: <strong>In Progress</strong> • Skill Level: <strong>{displaySkillLevel}</strong>
+                        </p>
+                      </div>
+
+                      {practicalEvalSummary && (
+                        <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 text-xs text-slate-600 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span>Part / Process</span>
+                            <span className="font-semibold text-slate-800">
+                              {practicalEvalSummary.partName} • {practicalEvalSummary.processName}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span>Checks (OK / NG)</span>
+                            <span className="font-semibold text-emerald-700">
+                              {practicalEvalSummary.okCount} OK / {practicalEvalSummary.ngCount} NG
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span>Evaluated By</span>
+                            <span className="font-semibold text-slate-800">
+                              {practicalEvalSummary.submittedBy}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setPracticalPreviewOpen(true)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-[#0b295c] hover:text-white hover:border-[#0b295c] text-xs font-semibold text-slate-700 transition cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Preview Practical Sheet</span>
+                      </button>
                     </div>
                   ) : isEvaluated ? (
                     <div className="space-y-3 pt-3 border-t border-slate-100">
@@ -766,10 +950,22 @@ export default function TraineeDashboard({ activeView = "exam" }) {
             Congratulations, <span className="font-semibold text-slate-800">{traineeName}</span>! Your Dojo Trainer has verified your Day 3 Practical Evaluation and marked your 3-day DOJO training as completed.
           </p>
 
-          {storedTrainee?.isDepartmentAssigned && storedTrainee?.department && (
-            <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0b295c]">
-              <Building2 className="w-4 h-4 text-[#0284c7]" />
-              <span>Assigned Department: {storedTrainee.department}</span>
+          {promotedEmployeeDetails && (
+            <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-3 px-4 py-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-[#0b295c]">
+              <span className="inline-flex items-center gap-1.5">
+                <Building2 className="w-4 h-4 text-[#0284c7]" />
+                <span>Department: {promotedEmployeeDetails.department}</span>
+              </span>
+              <span className="text-sky-300">•</span>
+              <span>
+                Pay Code:{" "}
+                <strong className="font-mono">{promotedEmployeeDetails.payCode}</strong>
+              </span>
+              <span className="text-sky-300">•</span>
+              <span>
+                Card No:{" "}
+                <strong className="font-mono">{promotedEmployeeDetails.cardNo}</strong>
+              </span>
             </div>
           )}
 
@@ -808,7 +1004,18 @@ export default function TraineeDashboard({ activeView = "exam" }) {
             </div>
           )}
 
-          <div className="mt-6">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {practicalEval && (
+              <button
+                type="button"
+                onClick={() => setPracticalPreviewOpen(true)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold shadow-2xs transition cursor-pointer"
+              >
+                <Eye className="w-4 h-4" />
+                <span>Preview Practical Sheet</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => navigate("/trainee/results")}
@@ -882,7 +1089,18 @@ export default function TraineeDashboard({ activeView = "exam" }) {
             </div>
           )}
 
-          <div className="mt-6">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {practicalEval && (
+              <button
+                type="button"
+                onClick={() => setPracticalPreviewOpen(true)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold shadow-2xs transition cursor-pointer"
+              >
+                <Eye className="w-4 h-4" />
+                <span>Preview Practical Sheet</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => navigate("/trainee/results")}
@@ -934,14 +1152,14 @@ export default function TraineeDashboard({ activeView = "exam" }) {
             {dayMeta.title} is Ready
           </h3>
           <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto leading-relaxed">
-            You have <span className="font-semibold text-slate-800">30 minutes</span> to complete this exam. Minimum{" "}
+            You have <span className="font-semibold text-slate-800">{allottedMinutes} minutes</span> to complete this exam. Minimum{" "}
             <span className="font-semibold text-slate-800">{PASSING_PERCENTAGE_THRESHOLD}%</span> is required to pass once reviewed by your Dojo Trainer.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-600">
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200">
               <Timer className="w-4 h-4 text-[#0047AB]" />
-              <span>Duration: <strong>30:00 Minutes</strong></span>
+              <span>Duration: <strong>{formatCountdown(allottedMinutes * 60)} Minutes</strong></span>
             </div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200">
               <Award className="w-4 h-4 text-[#0047AB]" />
@@ -1040,6 +1258,51 @@ export default function TraineeDashboard({ activeView = "exam" }) {
         submission={previewModal.submission}
         dayNumber={previewModal.dayNumber}
       />
+
+      {/* Read-Only Day 3 Practical Evaluation Sheet Preview Modal */}
+      {practicalPreviewOpen && practicalEval && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setPracticalPreviewOpen(false)}
+        >
+          <div
+            className="relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Day 3 Practical Evaluation Sheet (Read-Only Preview)
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  {traineeName}{" "}
+                  <span className="text-xs font-medium text-slate-500">
+                    ({traineeId})
+                  </span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPracticalPreviewOpen(false)}
+                aria-label="Close Practical Evaluation Preview"
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 sm:p-6">
+              <PracticalEvaluation
+                initialDetails={practicalEval.details || null}
+                initialRows={practicalEval.rows || null}
+                submittedMeta={practicalEval}
+                readOnly
+                onCancel={() => setPracticalPreviewOpen(false)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -12,7 +12,6 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
-  KeyRound,
   Loader2,
   Lock,
   Unlock,
@@ -21,6 +20,7 @@ import {
   Search,
   Trash2,
   UploadCloud,
+  UserX,
   X,
 } from "lucide-react";
 import Filters from "../../../components/Filters.jsx";
@@ -49,6 +49,7 @@ import {
   filterTrainees,
   generateEmployeeCodesFromTrainee,
   getTraineeRecordKey,
+  isDisabledTraineeRecord,
   mergeBackendUsersWithTrainees,
   removeStoredTraineeRecord,
   resolveTraineeId,
@@ -76,7 +77,6 @@ import {
   getTraineePaperUnlockMap,
   setTraineesDayPaperUnlock,
 } from "../utils/traineePaperLockUtils.js";
-import TraineeAnswerKeysModal from "./TraineeAnswerKeysModal.jsx";
 import {
   hasHierarchySelection,
   extractHierarchyArray,
@@ -100,6 +100,15 @@ const inputClass =
   "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none transition focus:border-[#0284c7] focus:ring-2 focus:ring-sky-500/15 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:opacity-50";
 
 const SHIFT_OPTIONS = ["Shift A", "Shift B", "Shift C", "General Shift"];
+const STANDARD_EMPLOYEE_DESIGNATIONS = [
+  "Operator",
+  "Assembler",
+  "Helper",
+  "Technician",
+  "Quality Inspector",
+  "Line Leader",
+  "Supervisor",
+];
 
 const EMPTY_ASSIGN_FORM = {
   empName: "",
@@ -486,7 +495,6 @@ const TraineeEmployees = ({
   // Delete Trainee Modal
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
-  const [answerKeysModalOpen, setAnswerKeysModalOpen] = useState(false);
 
   // Paper Lock/Unlock state synced with localStorage
   const [unlockMap, setUnlockMap] = useState(() => getTraineePaperUnlockMap());
@@ -500,7 +508,9 @@ const TraineeEmployees = ({
     const syncEvaluations = () =>
       setEvaluationMap(getPracticalEvaluationMap());
     const syncTraineeRecords = () => {
-      setTrainees((prev) => mergeBackendUsersWithTrainees(prev));
+      setTrainees((prev) =>
+        mergeBackendUsersWithTrainees(prev, { includeDisabled: true })
+      );
     };
     const handleStorage = (e) => {
       if (e.key === TRAINEE_PAPER_UNLOCK_STORAGE_KEY) {
@@ -538,6 +548,9 @@ const TraineeEmployees = ({
   const [plants, setPlants] = useState([]);
   const [loadingDropdowns, setLoadingDropdowns] = useState(true);
   const [departmentsError, setDepartmentsError] = useState("");
+  const [designationOptions, setDesignationOptions] = useState(
+    STANDARD_EMPLOYEE_DESIGNATIONS
+  );
 
   const showToast = useCallback(
     (message, type) => {
@@ -676,7 +689,22 @@ const TraineeEmployees = ({
         const apiUsers = applyRoleDesignationOverrides(
           mapUsersFromApi(response.data)
         );
-        const mergedTrainees = mergeBackendUsersWithTrainees(apiUsers);
+        const seenDesigs = new Set(
+          STANDARD_EMPLOYEE_DESIGNATIONS.map((d) => d.toLowerCase())
+        );
+        const mergedDesigs = [...STANDARD_EMPLOYEE_DESIGNATIONS];
+        apiUsers.forEach((u) => {
+          const d = String(u?.designation || "").trim();
+          const lower = d.toLowerCase();
+          if (d && lower !== "trainee" && !seenDesigs.has(lower)) {
+            seenDesigs.add(lower);
+            mergedDesigs.push(d);
+          }
+        });
+        setDesignationOptions(mergedDesigs);
+        const mergedTrainees = mergeBackendUsersWithTrainees(apiUsers, {
+          includeDisabled: true,
+        });
         setTrainees(mergedTrainees);
         setLoadError("");
       } catch (error) {
@@ -689,7 +717,9 @@ const TraineeEmployees = ({
         }
         console.error("Get trainee employees API error:", error);
         // Still show locally stored trainees if available while surfacing the error if empty
-        const fallbackLocal = mergeBackendUsersWithTrainees([]);
+        const fallbackLocal = mergeBackendUsersWithTrainees([], {
+          includeDisabled: true,
+        });
         if (fallbackLocal.length > 0) {
           setTrainees(fallbackLocal);
           setLoadError("");
@@ -1283,8 +1313,10 @@ const TraineeEmployees = ({
       setAssignModalError("Please select a valid Department for the chosen Plant.");
       return;
     }
-    if (!cleanDesignation) {
-      setAssignModalError("Designation / Role is required.");
+    if (!cleanDesignation || /^trainee$/i.test(cleanDesignation)) {
+      setAssignModalError(
+        "Please select a valid non-Trainee Designation / Role."
+      );
       return;
     }
     if (!cleanManager) {
@@ -1425,65 +1457,86 @@ const TraineeEmployees = ({
       }
 
       if (backendId === null && !persistedToBackend) {
+        let matchedExisting = null;
         try {
-          const createPayload = buildUserPayloadFromTrainee(
-            mergedTraineeForUsers,
-            lookups,
-            false
-          );
-          const res = await UserApi.createUser(createPayload);
-          if (res?.data) {
-            apiUser = mapUserFromApi(res.data);
-            backendId = apiUser.id ?? null;
-          }
-          persistedToBackend = true;
-        } catch (createErr) {
-          if (createErr?.response?.status === 401) {
-            throw createErr;
-          }
-          // If payCode already exists in /lms/users/, locate that record and update its department
-          const status = createErr?.response?.status;
-          if (status === 400 || status === 409 || status === 422) {
-            let matchedExisting = null;
-            try {
-              const listRes = await UserApi.getUsers({ limit: MAX_USERS_PAGE });
-              const existingList = mapUsersFromApi(listRes?.data);
-              const targetPay = cleanPayCode.toLowerCase();
-              matchedExisting = existingList.find(
-                (u) =>
-                  targetPay &&
-                  String(u.payCode || "").trim().toLowerCase() === targetPay
+          const listRes = await UserApi.getUsers({ limit: MAX_USERS_PAGE });
+          const existingList = mapUsersFromApi(listRes?.data);
+          const prevPay = String(assignTarget.payCode || assignTarget.paycode || "")
+            .trim()
+            .toLowerCase();
+          const targetPay = cleanPayCode.toLowerCase();
+          const targetEmail = cleanEmail.toLowerCase();
+          const targetName = cleanName.toLowerCase();
+          matchedExisting =
+            existingList.find((u) => {
+              const uPay = String(u.payCode || "").trim().toLowerCase();
+              return (
+                (prevPay && uPay === prevPay) ||
+                (targetPay && uPay === targetPay)
               );
-            } catch (lookupErr) {
-              if (!assignTarget.isMockSeed) throw lookupErr;
+            }) ||
+            existingList.find(
+              (u) =>
+                targetEmail &&
+                String(u.email || "").trim().toLowerCase() === targetEmail
+            ) ||
+            existingList.find(
+              (u) =>
+                targetName &&
+                String(u.empName || u.name || "").trim().toLowerCase() ===
+                targetName
+            ) ||
+            null;
+        } catch (lookupErr) {
+          if (!assignTarget.isMockSeed) {
+            console.warn("Could not look up existing user for in-place update:", lookupErr?.message);
+          }
+        }
+
+        if (matchedExisting?.id != null) {
+          try {
+            backendId = Number(matchedExisting.id);
+            const updatePayload = buildUserPayloadFromTrainee(
+              { ...matchedExisting, ...mergedTraineeForUsers, id: backendId },
+              lookups,
+              true
+            );
+            const res = await UserApi.updateUser(backendId, updatePayload);
+            if (res?.data) {
+              apiUser = mapUserFromApi(res.data);
             }
-            if (matchedExisting?.id != null) {
-              backendId = Number(matchedExisting.id);
-              const updatePayload = buildUserPayloadFromTrainee(
-                { ...matchedExisting, ...mergedTraineeForUsers, id: backendId },
-                lookups,
-                true
-              );
-              const res = await UserApi.updateUser(backendId, updatePayload);
-              if (res?.data) {
-                apiUser = mapUserFromApi(res.data);
-              }
-              persistedToBackend = true;
-            } else if (assignTarget.isMockSeed) {
+            persistedToBackend = true;
+          } catch (updateMatchedErr) {
+            if (updateMatchedErr?.response?.status === 401) throw updateMatchedErr;
+            if (!assignTarget.isMockSeed && updateMatchedErr?.response) {
+              throw updateMatchedErr;
+            }
+          }
+        } else {
+          try {
+            const createPayload = buildUserPayloadFromTrainee(
+              mergedTraineeForUsers,
+              lookups,
+              false
+            );
+            const res = await UserApi.createUser(createPayload);
+            if (res?.data) {
+              apiUser = mapUserFromApi(res.data);
+              backendId = apiUser.id ?? null;
+            }
+            persistedToBackend = true;
+          } catch (createErr) {
+            if (createErr?.response?.status === 401) {
+              throw createErr;
+            }
+            if (assignTarget.isMockSeed || !createErr?.response) {
               console.warn(
-                "Falling back to local Users sync for mock trainee:",
+                "Falling back to local Users sync for mock/offline trainee:",
                 createErr?.message
               );
             } else {
               throw createErr;
             }
-          } else if (assignTarget.isMockSeed || !createErr?.response) {
-            console.warn(
-              "Falling back to local Users sync for mock/offline trainee:",
-              createErr?.message
-            );
-          } else {
-            throw createErr;
           }
         }
       }
@@ -1501,6 +1554,7 @@ const TraineeEmployees = ({
         empName: cleanName,
         name: cleanName,
         payCode: cleanPayCode,
+        previousPayCode: assignTarget.payCode || assignTarget.paycode || "",
         cardNo: cleanCardNo,
         cardNumber: cleanCardNo,
         email: cleanEmail,
@@ -2137,15 +2191,6 @@ const TraineeEmployees = ({
 
           <button
             type="button"
-            onClick={() => setAnswerKeysModalOpen(true)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 hover:border-[#0284c7] hover:text-[#0284c7] sm:w-auto cursor-pointer"
-          >
-            <KeyRound size={14} />
-            Answer Keys
-          </button>
-
-          <button
-            type="button"
             onClick={openAddModal}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors sm:w-auto cursor-pointer"
           >
@@ -2316,7 +2361,10 @@ const TraineeEmployees = ({
                 </tr>
               ) : (
                 paginatedRows.map((trainee, index) => {
-                  const isDisabledRow = Boolean(trainee.isDepartmentAssigned);
+                  const isAccountDisabled = isDisabledTraineeRecord(trainee);
+                  const isDisabledRow = Boolean(
+                    trainee.isDepartmentAssigned || isAccountDisabled
+                  );
                   const stage =
                     trainee.trainingStage ||
                     (trainee.trainingStatus === "Completed"
@@ -2418,7 +2466,21 @@ const TraineeEmployees = ({
                               key={column.key}
                               className="border-r border-slate-100 px-4 py-3 text-xs whitespace-nowrap"
                             >
-                              {isDisabledRow ? (
+                              {isAccountDisabled ? (
+                                <span
+                                  title={
+                                    trainee.disabledReason === "Absent"
+                                      ? "Disabled due to Absence"
+                                      : "Disabled due to Evaluation Failure"
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700"
+                                >
+                                  <UserX size={12} className="text-rose-500" />
+                                  {trainee.disabledReason === "Absent"
+                                    ? "Disabled - Absent"
+                                    : "Disabled - Failed"}
+                                </span>
+                              ) : isDisabledRow ? (
                                 <div className="inline-flex items-center gap-1.5 flex-wrap">
                                   <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
                                     <CheckCircle2
@@ -2595,11 +2657,10 @@ const TraineeEmployees = ({
                                       : `Day ${currentDayNum} paper locked for ${tName}.`
                                   );
                                 }}
-                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${
-                                  isPaperUnlocked
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                    : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                                }`}
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${isPaperUnlocked
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                  : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                  }`}
                               >
                                 {isPaperUnlocked ? (
                                   <>
@@ -2615,7 +2676,23 @@ const TraineeEmployees = ({
                               </button>
                             );
                           })()}
-                          {isDisabledRow ? (
+                          {isAccountDisabled ? (
+                            <span
+                              title={
+                                trainee.disabledReason === "Absent"
+                                  ? "Account disabled due to Absence"
+                                  : "Account disabled due to Failure"
+                              }
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 cursor-not-allowed"
+                            >
+                              <UserX size={13} />
+                              <span>
+                                {trainee.disabledReason === "Absent"
+                                  ? "Disabled - Absent"
+                                  : "Disabled - Failed"}
+                              </span>
+                            </span>
+                          ) : isDisabledRow ? (
                             <button
                               type="button"
                               disabled
@@ -2645,15 +2722,14 @@ const TraineeEmployees = ({
                                       <button
                                         type="button"
                                         onClick={() => setActiveEvaluationTrainee(trainee)}
-                                        className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${
-                                          evalRecord
-                                            ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                            : "border-sky-200 bg-sky-50 text-[#0284c7] hover:bg-sky-100"
-                                        }`}
+                                        className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${evalRecord
+                                          ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                          : "border-sky-200 bg-sky-50 text-[#0284c7] hover:bg-sky-100"
+                                          }`}
                                       >
                                         <ClipboardCheck size={13} />
                                         <span>
-                                          {evalRecord ? "View / Edit Eval" : "Fill Practical Eval"}
+                                          {evalRecord ? "View" : "Fill Practical Eval"}
                                         </span>
                                       </button>
 
@@ -2692,11 +2768,10 @@ const TraineeEmployees = ({
                                                 : `Updated ${tName} to In Progress (Skill Level: Level 0).`
                                             );
                                           }}
-                                          className={`h-8 rounded-lg border px-2 text-xs font-semibold outline-none transition cursor-pointer ${
-                                            isCompleted
-                                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                              : "border-amber-200 bg-amber-50 text-amber-800"
-                                          }`}
+                                          className={`h-8 rounded-lg border px-2 text-xs font-semibold outline-none transition cursor-pointer ${isCompleted
+                                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                            : "border-amber-200 bg-amber-50 text-amber-800"
+                                            }`}
                                         >
                                           <option value="In Progress">Not Completed</option>
                                           <option value="Completed">Training Completed</option>
@@ -2879,26 +2954,29 @@ const TraineeEmployees = ({
                     initialDetails={defaultDetails}
                     initialRows={existingEval?.rows || null}
                     submittedMeta={existingEval}
-                    submitLabel={
-                      existingEval ? "Update Evaluation" : "Submit Evaluation"
-                    }
+                    readOnly={Boolean(existingEval)}
+                    submitLabel="Submit Evaluation"
                     onCancel={() => setActiveEvaluationTrainee(null)}
-                    onSubmit={(payload) => {
-                      const nextMap = saveTraineePracticalEvaluation(
-                        activeEvaluationTrainee,
-                        payload,
-                        trainerActor
-                      );
-                      setEvaluationMap(nextMap);
-                      const tName =
-                        activeEvaluationTrainee.empName ||
-                        activeEvaluationTrainee.name ||
-                        resolveTraineeId(activeEvaluationTrainee);
-                      showSuccess(
-                        `Day 3 Practical Evaluation ${existingEval ? "updated" : "submitted"} for ${tName}.`
-                      );
-                      setActiveEvaluationTrainee(null);
-                    }}
+                    onSubmit={
+                      existingEval
+                        ? null
+                        : (payload) => {
+                          const nextMap = saveTraineePracticalEvaluation(
+                            activeEvaluationTrainee,
+                            payload,
+                            trainerActor
+                          );
+                          setEvaluationMap(nextMap);
+                          const tName =
+                            activeEvaluationTrainee.empName ||
+                            activeEvaluationTrainee.name ||
+                            resolveTraineeId(activeEvaluationTrainee);
+                          showSuccess(
+                            `Day 3 Practical Evaluation submitted for ${tName}.`
+                          );
+                          setActiveEvaluationTrainee(null);
+                        }
+                    }
                   />
                 );
               })()}
@@ -3064,17 +3142,27 @@ const TraineeEmployees = ({
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Designation / Role <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="text"
-                    value={assignForm.designation}
-                    onChange={(e) => {
-                      setAssignForm((prev) => ({ ...prev, designation: e.target.value }));
-                      setAssignModalError("");
-                    }}
-                    disabled={assigningDept}
-                    placeholder="e.g. Operator"
-                    className={inputClass}
-                  />
+                  <div className="relative">
+                    <select
+                      value={assignForm.designation}
+                      onChange={(e) => {
+                        setAssignForm((prev) => ({ ...prev, designation: e.target.value }));
+                        setAssignModalError("");
+                      }}
+                      disabled={assigningDept}
+                      className={`${inputClass} appearance-none pr-9 bg-white cursor-pointer`}
+                    >
+                      <option value="">Select designation</option>
+                      {designationOptions.map((desig) => (
+                        <option key={desig} value={desig}>
+                          {desig}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b]">
+                      <ChevronDown size={16} />
+                    </div>
+                  </div>
                 </div>
 
                 <div>
@@ -3623,13 +3711,6 @@ const TraineeEmployees = ({
           </div>
         </div>
       )}
-
-      {/* Answer Keys Modal */}
-      <TraineeAnswerKeysModal
-        isOpen={answerKeysModalOpen}
-        onClose={() => setAnswerKeysModalOpen(false)}
-        onSaved={(msg) => showSuccess(msg)}
-      />
 
     </div>
   );

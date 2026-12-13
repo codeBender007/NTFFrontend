@@ -1021,12 +1021,31 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
         setUsers((prev) => {
           const dId = detail.id != null ? String(detail.id) : "";
           const dPay = detail.payCode ? String(detail.payCode).trim().toLowerCase() : "";
-          const exists = prev.some(
-            (u) =>
+          const dPrevPay = detail.previousPayCode
+            ? String(detail.previousPayCode).trim().toLowerCase()
+            : "";
+          const dEmail = detail.email ? String(detail.email).trim().toLowerCase() : "";
+          const dName = (detail.empName || detail.name || "").trim().toLowerCase();
+
+          const matchIdx = prev.findIndex((u) => {
+            const uPay = String(u.payCode || "").trim().toLowerCase();
+            const uEmail = String(u.email || "").trim().toLowerCase();
+            const uName = (u.empName || u.name || "").trim().toLowerCase();
+            return (
               (dId && String(u.id) === dId) ||
-              (dPay && String(u.payCode || "").trim().toLowerCase() === dPay),
-          );
-          return exists ? prev : [{ ...detail, sno: 1 }, ...prev];
+              (dPay && uPay === dPay) ||
+              (dPrevPay && uPay === dPrevPay) ||
+              (dEmail && uEmail === dEmail) ||
+              (dName && uName === dName)
+            );
+          });
+
+          if (matchIdx !== -1) {
+            return prev.map((u, idx) =>
+              idx === matchIdx ? { ...u, ...detail, id: u.id ?? detail.id, sno: u.sno } : u
+            );
+          }
+          return [{ ...detail, sno: 1 }, ...prev];
         });
         return;
       }
@@ -1352,7 +1371,13 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     }
 
     const empName = form.empName?.trim();
-    const payCode = form.payCode?.trim();
+    const isTraineeDesignation =
+      String(form.designation || "").trim().toLowerCase() === "trainee";
+    let payCode = form.payCode?.trim() || "";
+    if (isTraineeDesignation && payCode) {
+      const withoutPrefix = payCode.replace(/^trn[-_\s]*/i, "");
+      payCode = `TRN${withoutPrefix}`;
+    }
     const email = form.email?.trim();
     const nextForm = { ...form, empName, email, payCode };
 

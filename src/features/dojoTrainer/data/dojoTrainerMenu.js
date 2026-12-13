@@ -2,14 +2,6 @@ import { GraduationCap, FileText, ClipboardCheck, Users } from "lucide-react";
 
 export const dojoTrainerMenus = [
   {
-    id: "Dojo Trainees",
-    name: "Dojo Trainees",
-    label: "Dojo Trainees",
-    icon: GraduationCap,
-    path: "/dojo-trainer/trainees",
-    nestedPaths: ["/dojo-trainer/trainees"],
-  },
-  {
     id: "Dojo Management",
     name: "Dojo Management",
     label: "Dojo Management",
@@ -18,9 +10,17 @@ export const dojoTrainerMenus = [
     nestedPaths: ["/dojo-trainer/dojo-management"],
   },
   {
-    id: "Question Papers",
-    name: "Question Papers",
-    label: "Question Papers",
+    id: "Assign Permissions",
+    name: "Assign Permissions",
+    label: "Assign Permissions",
+    icon: GraduationCap,
+    path: "/dojo-trainer/trainees",
+    nestedPaths: ["/dojo-trainer/trainees"],
+  },
+  {
+    id: "Edit Question Papers",
+    name: "Edit Question Papers",
+    label: "Edit Question Papers",
     icon: FileText,
     path: "/dojo-trainer/question-papers",
     nestedPaths: ["/dojo-trainer/question-papers"],

@@ -110,8 +110,8 @@ function Navbar({ onToggleSidebar, isSidebarOpen, title, children }) {
     // 6. Dojo Trainer Portal pages
     if (path.includes('/dojo-trainer/dojo-management')) return 'Dojo Management'
     if (path.includes('/dojo-trainer/submitted-papers')) return 'Submitted Papers'
-    if (path.includes('/dojo-trainer/question-papers')) return 'Question Papers'
-    if (path.startsWith('/dojo-trainer')) return 'Dojo Trainees'
+    if (path.includes('/dojo-trainer/question-papers')) return 'Edit Question Papers'
+    if (path.startsWith('/dojo-trainer')) return 'Assign Permissions'
 
     // 7. 3-Day Training Portal (Dojo Trainee)
     if (path.includes('/trainee/results')) return 'Exam Results'
