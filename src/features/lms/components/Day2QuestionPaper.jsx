@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import logo from "../../../assets/images/NTF_logo_black.png";
 import { getUser } from "@/features/auth/utils/authStorage.js";
 import QuestionPaperApi, {
@@ -17,6 +17,7 @@ import {
   DOJO_DAY_PAPERS_STORAGE_KEY,
   DOJO_DAY_PAPER_EVENT,
   getStoredDojoDayPaper,
+  resolvePaperAllottedMinutes,
 } from "@/features/dojoTrainer/utils/dojoDayPapersStorage.js";
 
 const ALPHABET = ["a", "b", "c", "d", "e", "f"];
@@ -41,6 +42,7 @@ const Day2QuestionPaper = ({
   submission = null,
   submitLabel = "Submit",
   submitRef = null,
+  validateHeaderBeforeSubmit = false,
 } = {}) => {
   const isViewMode = Boolean(isAlreadySubmitted || readOnly);
 
@@ -63,6 +65,9 @@ const Day2QuestionPaper = ({
   const [publishMessage, setPublishMessage] = useState(null);
   const [submitError, setSubmitError] = useState(null);
   const [submittedResult, setSubmittedResult] = useState(submission);
+  const [headerErrors, setHeaderErrors] = useState({});
+  const [headerValidationError, setHeaderValidationError] = useState("");
+  const headerBoxRef = useRef(null);
 
   const fetchDay2Paper = useCallback(
     async (signal) => {
@@ -202,9 +207,8 @@ const Day2QuestionPaper = ({
   const passingInstruction =
     paper?.raw?.passing_instruction ||
     `(संकेत- टेस्ट में पास होने के लिए ${passPercentage}% अंक लाना अनिवार्य है।)`;
-  const durationLabel =
-    paper?.raw?.duration_label ||
-    (paper?.meta?.duration ? `${paper.meta.duration} मिनिट्स` : "30 मिनिट्स");
+  const allottedMinutes = resolvePaperAllottedMinutes(paper);
+  const durationLabel = `${allottedMinutes} मिनिट्स`;
 
   const handlePublishTemplateToDb = async () => {
     if (publishing) return;
@@ -239,15 +243,52 @@ const Day2QuestionPaper = ({
 
   const handleChange = (field) => (event) => {
     if (isViewMode) return;
+    const nextVal = event.target.value;
     setInfo((prev) => ({
       ...prev,
-      [field]: event.target.value,
+      [field]: nextVal,
     }));
+    if (String(nextVal || "").trim() !== "") {
+      setHeaderErrors((prev) => {
+        if (!prev[field]) return prev;
+        const next = { ...prev, [field]: false };
+        if (!Object.values(next).some(Boolean)) {
+          setHeaderValidationError("");
+        }
+        return next;
+      });
+    }
   };
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
-    if (isViewMode || submitting || !paper) return;
+    if (isViewMode || submitting || !paper) return false;
+
+    if (validateHeaderBeforeSubmit) {
+      const missing = {
+        date: String(info.date || "").trim() === "",
+        name: String(info.name || "").trim() === "",
+        qualification:
+          String(info.qualification || info.designation || "").trim() === "",
+        unit: String(info.unit || "").trim() === "",
+      };
+      if (Object.values(missing).some(Boolean)) {
+        setHeaderErrors(missing);
+        setHeaderValidationError(
+          "Please fill in all required header fields before submitting the paper."
+        );
+        setPageIndex(0);
+        setTimeout(() => {
+          headerBoxRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }, 60);
+        return false;
+      }
+      setHeaderErrors({});
+      setHeaderValidationError("");
+    }
 
     const scoreSummary = calculatePaperScore(sections, answers, passPercentage);
 
@@ -563,7 +604,19 @@ const Day2QuestionPaper = ({
                 </div>
 
                 {/* INFORMATION BOX */}
-                <div className="mt-3 border border-black px-4 py-3">
+                <div
+                  ref={headerBoxRef}
+                  className={`mt-3 border px-4 py-3 ${
+                    headerValidationError
+                      ? "border-rose-500 bg-rose-50/30"
+                      : "border-black"
+                  }`}
+                >
+                  {headerValidationError && (
+                    <div className="mb-3 rounded border border-rose-300 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-700">
+                      {headerValidationError}
+                    </div>
+                  )}
                   <div className="text-[11px]">
                     अंक - &nbsp;&nbsp;{" "}
                     {submittedResult?.score != null ? `${submittedResult.score} ` : ""}
@@ -584,9 +637,12 @@ const Day2QuestionPaper = ({
                         value={info.date}
                         readOnly={isViewMode}
                         onChange={handleChange("date")}
-                        className={`ml-2 w-[180px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                          isViewMode ? "cursor-default font-medium" : ""
-                        }`}
+                        placeholder={headerErrors.date ? "Required" : ""}
+                        className={`ml-2 w-[180px] border-0 border-b px-1 outline-none ${
+                          headerErrors.date
+                            ? "border-b-2 border-rose-600 bg-rose-50/70 placeholder:text-rose-500"
+                            : "border-dotted border-black bg-transparent"
+                        } ${isViewMode ? "cursor-default font-medium" : ""}`}
                       />
                     </div>
                   </div>
@@ -598,9 +654,12 @@ const Day2QuestionPaper = ({
                       value={info.name}
                       readOnly={isViewMode}
                       onChange={handleChange("name")}
-                      className={`mx-2 w-[240px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                        isViewMode ? "cursor-default font-medium" : ""
-                      }`}
+                      placeholder={headerErrors.name ? "Required" : ""}
+                      className={`mx-2 w-[240px] border-0 border-b px-1 outline-none ${
+                        headerErrors.name
+                          ? "border-b-2 border-rose-600 bg-rose-50/70 placeholder:text-rose-500"
+                          : "border-dotted border-black bg-transparent"
+                      } ${isViewMode ? "cursor-default font-medium" : ""}`}
                     />
 
                     <span className="whitespace-nowrap">क्वालिफिकेशन</span>
@@ -609,9 +668,12 @@ const Day2QuestionPaper = ({
                       value={info.qualification || info.designation || ""}
                       readOnly={isViewMode}
                       onChange={handleChange("qualification")}
-                      className={`mx-2 w-[220px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                        isViewMode ? "cursor-default font-medium" : ""
-                      }`}
+                      placeholder={headerErrors.qualification ? "Required" : ""}
+                      className={`mx-2 w-[220px] border-0 border-b px-1 outline-none ${
+                        headerErrors.qualification
+                          ? "border-b-2 border-rose-600 bg-rose-50/70 placeholder:text-rose-500"
+                          : "border-dotted border-black bg-transparent"
+                      } ${isViewMode ? "cursor-default font-medium" : ""}`}
                     />
 
                     <span className="whitespace-nowrap">यूनिट नाम</span>
@@ -620,9 +682,12 @@ const Day2QuestionPaper = ({
                       value={info.unit}
                       readOnly={isViewMode}
                       onChange={handleChange("unit")}
-                      className={`ml-2 w-[180px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                        isViewMode ? "cursor-default font-medium" : ""
-                      }`}
+                      placeholder={headerErrors.unit ? "Required" : ""}
+                      className={`ml-2 w-[180px] border-0 border-b px-1 outline-none ${
+                        headerErrors.unit
+                          ? "border-b-2 border-rose-600 bg-rose-50/70 placeholder:text-rose-500"
+                          : "border-dotted border-black bg-transparent"
+                      } ${isViewMode ? "cursor-default font-medium" : ""}`}
                     />
                   </div>
                 </div>

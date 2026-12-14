@@ -1,4 +1,4 @@
-import { FileText, CheckCircle2 } from "lucide-react";
+import { FileText, CheckCircle2, CalendarCheck, MessageSquareText } from "lucide-react";
 
 export const employeeMenus = [
   {
@@ -16,6 +16,22 @@ export const employeeMenus = [
     icon: CheckCircle2,
     path: "/employee/past-papers",
     nestedPaths: ["/employee/past-papers"],
+  },
+  {
+    id: "Training Schedule Sheet",
+    name: "Training Schedule Sheet",
+    label: "Training Schedule Sheet",
+    icon: CalendarCheck,
+    path: "/employee/training-schedule",
+    nestedPaths: ["/employee/training-schedule"],
+  },
+  {
+    id: "Training Feedback Sheet",
+    name: "Training Feedback Sheet",
+    label: "Training Feedback Sheet",
+    icon: MessageSquareText,
+    path: "/employee/training-feedback",
+    nestedPaths: ["/employee/training-feedback"],
   },
 ];
 

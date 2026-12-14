@@ -239,11 +239,10 @@ export default function DojoSubmittedPapersPage() {
               ({liveScoreSummary.percentage}%)
             </div>
             <span
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                liveScoreSummary.passed
-                  ? "bg-emerald-500/20 border-emerald-300/40 text-emerald-100"
-                  : "bg-rose-500/20 border-rose-300/40 text-rose-100"
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${liveScoreSummary.passed
+                ? "bg-emerald-500/20 border-emerald-300/40 text-emerald-100"
+                : "bg-rose-500/20 border-rose-300/40 text-rose-100"
+                }`}
             >
               {liveScoreSummary.passed ? "PASSED" : "FAILED"}
             </span>
@@ -281,7 +280,7 @@ export default function DojoSubmittedPapersPage() {
                   ans !== undefined && ans !== null && String(ans).trim() !== "";
                 const selectedOpt = hasAnswer
                   ? options[Number(ans)] ||
-                    options.find((o) => String(o.id) === String(ans))
+                  options.find((o) => String(o.id) === String(ans))
                   : null;
                 const selectedUpper = selectedOpt
                   ? String(selectedOpt.label || "").trim().toUpperCase()
@@ -327,11 +326,10 @@ export default function DojoSubmittedPapersPage() {
                       {isLockedPreview ? (
                         <div className="shrink-0">
                           <span
-                            className={`inline-flex items-center px-3 py-1 rounded-lg text-xs font-bold border ${
-                              currentMark > 0
-                                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                : "bg-rose-50 border-rose-200 text-rose-700"
-                            }`}
+                            className={`inline-flex items-center px-3 py-1 rounded-lg text-xs font-bold border ${currentMark > 0
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                              : "bg-rose-50 border-rose-200 text-rose-700"
+                              }`}
                           >
                             Marks: {currentMark} / {qMax}
                           </span>
@@ -346,11 +344,10 @@ export default function DojoSubmittedPapersPage() {
                                 [qNum]: qMax,
                               }))
                             }
-                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                              currentMark > 0
-                                ? "bg-emerald-600 border-emerald-600 text-white"
-                                : "bg-white border-slate-200 text-slate-600 hover:border-emerald-400"
-                            }`}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${currentMark > 0
+                              ? "bg-emerald-600 border-emerald-600 text-white"
+                              : "bg-white border-slate-200 text-slate-600 hover:border-emerald-400"
+                              }`}
                           >
                             Correct ({qMax})
                           </button>
@@ -362,11 +359,10 @@ export default function DojoSubmittedPapersPage() {
                                 [qNum]: 0,
                               }))
                             }
-                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                              currentMark === 0
-                                ? "bg-rose-600 border-rose-600 text-white"
-                                : "bg-white border-slate-200 text-slate-600 hover:border-rose-400"
-                            }`}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${currentMark === 0
+                              ? "bg-rose-600 border-rose-600 text-white"
+                              : "bg-white border-slate-200 text-slate-600 hover:border-rose-400"
+                              }`}
                           >
                             Incorrect (0)
                           </button>
@@ -428,11 +424,10 @@ export default function DojoSubmittedPapersPage() {
                               <div className="flex items-center gap-1 shrink-0 text-[10px] font-bold">
                                 {isSelectedOpt && (
                                   <span
-                                    className={`px-1.5 py-0.5 rounded ${
-                                      isMarkedCorrect
-                                        ? "bg-emerald-600 text-white"
-                                        : "bg-rose-600 text-white"
-                                    }`}
+                                    className={`px-1.5 py-0.5 rounded ${isMarkedCorrect
+                                      ? "bg-emerald-600 text-white"
+                                      : "bg-rose-600 text-white"
+                                      }`}
                                   >
                                     Trainee Selected
                                   </span>
@@ -543,9 +538,6 @@ export default function DojoSubmittedPapersPage() {
           <h2 className="text-base sm:text-xl font-bold font-serif tracking-tight text-white">
             Submitted Papers
           </h2>
-          <p className="text-xs text-sky-100/85 mt-0.5">
-            Review trainee exam submissions against saved answer keys and publish final results
-          </p>
         </div>
 
         <button
@@ -579,25 +571,22 @@ export default function DojoSubmittedPapersPage() {
               key={tab.day}
               type="button"
               onClick={() => setActiveDay(tab.day)}
-              className={`rounded-xl px-4 py-3 text-left transition-all border cursor-pointer flex items-center justify-between gap-2 ${
-                isActive
-                  ? "bg-[#0b295c] border-[#0b295c] text-white shadow-xs"
-                  : "bg-slate-50/60 border-slate-200/80 text-slate-700 hover:bg-white hover:border-slate-300"
-              }`}
+              className={`rounded-xl px-4 py-3 text-left transition-all border cursor-pointer flex items-center justify-between gap-2 ${isActive
+                ? "bg-[#0b295c] border-[#0b295c] text-white shadow-xs"
+                : "bg-slate-50/60 border-slate-200/80 text-slate-700 hover:bg-white hover:border-slate-300"
+                }`}
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      isActive ? "bg-sky-300" : tab.dotClass
-                    }`}
+                    className={`w-2 h-2 rounded-full shrink-0 ${isActive ? "bg-sky-300" : tab.dotClass
+                      }`}
                   />
                   <span className="text-sm font-bold">{tab.label}</span>
                 </div>
                 <p
-                  className={`text-[11px] mt-0.5 truncate ${
-                    isActive ? "text-blue-100/90" : "text-slate-500"
-                  }`}
+                  className={`text-[11px] mt-0.5 truncate ${isActive ? "text-blue-100/90" : "text-slate-500"
+                    }`}
                 >
                   {tab.subtitle}
                 </p>
@@ -605,21 +594,19 @@ export default function DojoSubmittedPapersPage() {
               <div className="flex items-center gap-1.5 shrink-0">
                 {dayPending > 0 && (
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      isActive
-                        ? "bg-amber-400/25 text-amber-100 border border-amber-300/40"
-                        : "bg-amber-50 text-amber-800 border border-amber-200"
-                    }`}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isActive
+                      ? "bg-amber-400/25 text-amber-100 border border-amber-300/40"
+                      : "bg-amber-50 text-amber-800 border border-amber-200"
+                      }`}
                   >
                     {dayPending} Pending
                   </span>
                 )}
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                    isActive
-                      ? "bg-white/15 text-white"
-                      : "bg-white border border-slate-200 text-slate-600"
-                  }`}
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${isActive
+                    ? "bg-white/15 text-white"
+                    : "bg-white border border-slate-200 text-slate-600"
+                    }`}
                 >
                   {dayItems.length}
                 </span>
@@ -737,11 +724,10 @@ export default function DojoSubmittedPapersPage() {
                         {isEval ? (
                           <div className="flex items-center gap-2">
                             <span
-                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                                sub.passed
-                                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                  : "bg-rose-50 border-rose-200 text-rose-700"
-                              }`}
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${sub.passed
+                                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                : "bg-rose-50 border-rose-200 text-rose-700"
+                                }`}
                             >
                               {sub.passed ? (
                                 <CheckCircle2 className="w-3 h-3" />
@@ -765,11 +751,10 @@ export default function DojoSubmittedPapersPage() {
                         <button
                           type="button"
                           onClick={() => handleOpenReview(sub)}
-                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-2xs transition cursor-pointer ${
-                            isEval
-                              ? "border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
-                              : "bg-[#0b295c] hover:bg-[#123977] text-white"
-                          }`}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-2xs transition cursor-pointer ${isEval
+                            ? "border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+                            : "bg-[#0b295c] hover:bg-[#123977] text-white"
+                            }`}
                         >
                           {isEval ? (
                             <>

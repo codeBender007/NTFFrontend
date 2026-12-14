@@ -1,13 +1,38 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CheckCircle2, FileText, ArrowRight, LogOut } from 'lucide-react'
 import { clearSession, getUser } from '@/features/auth/utils/authStorage.js'
+import { USER_LOCAL_OVERRIDES_KEY, applyUserLocalOverrides } from '@/features/lms/utils/userUtils.js'
+import { SUPERVISOR_SYNC_EVENT } from '@/features/supervisor/utils/supervisorSyncStorage.js'
 import ntfLogo from '@/assets/images/NTF_logo_black.png'
 import loginBg from '@/assets/images/login-bg.png'
 
 export default function EmployeePage() {
   const navigate = useNavigate()
-  const user = getUser()
+  const [user, setUser] = useState(() => {
+    const raw = getUser()
+    return raw ? applyUserLocalOverrides([raw])[0] : null
+  })
+
+  useEffect(() => {
+    const syncUser = () => {
+      const raw = getUser()
+      setUser(raw ? applyUserLocalOverrides([raw])[0] : null)
+    }
+    const handleStorage = (e) => {
+      if (!e.key || e.key === USER_LOCAL_OVERRIDES_KEY || e.key === 'lms_users_v2') {
+        syncUser()
+      }
+    }
+    window.addEventListener('ntf:user-updated', syncUser)
+    window.addEventListener(SUPERVISOR_SYNC_EVENT, syncUser)
+    window.addEventListener('storage', handleStorage)
+    return () => {
+      window.removeEventListener('ntf:user-updated', syncUser)
+      window.removeEventListener(SUPERVISOR_SYNC_EVENT, syncUser)
+      window.removeEventListener('storage', handleStorage)
+    }
+  }, [])
 
   const handleLogout = () => {
     clearSession()
@@ -48,7 +73,7 @@ export default function EmployeePage() {
       <div className="absolute top-4 sm:top-5 right-4 sm:right-6 z-20 flex items-center gap-2.5 sm:gap-3">
         {user && (
           <span className="text-xs text-slate-600 hidden sm:inline-block font-medium bg-white/70 backdrop-blur-xs px-2.5 py-1 rounded-md border border-slate-200/60 shadow-2xs">
-            {displayName} {user?.payCode ? `(${user.payCode})` : ''}
+            {displayName} {user?.payCode ? `(${user.payCode})` : ''}{user?.skillLevel ? ` • ${user.skillLevel}` : ''}
           </span>
         )}
         <button

@@ -106,6 +106,18 @@ function PreviewBody({ onClose, paper, dayLabel }) {
 
         {/* Questions Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-slate-50/40">
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700 shadow-2xs">
+            <span className="font-semibold text-slate-900">
+              अंक - / {totalMarks}
+            </span>
+            <span className="font-semibold text-[#0b295c]">
+              समय - {allottedMinutes} मिनट
+            </span>
+            <span className="font-medium text-slate-600">
+              उत्तीर्ण - {paper?.meta?.passPercentage || 80}%
+            </span>
+          </div>
+
           {numberedSections.length === 0 || totalQuestions === 0 ? (
             <div className="py-12 text-center text-sm text-slate-500">
               No questions added to this paper yet.

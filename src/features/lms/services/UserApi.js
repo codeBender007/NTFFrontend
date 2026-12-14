@@ -3,9 +3,16 @@ import DepartmentApi from "./DepartmentApi.js";
 import { extractDepartmentInfo } from "../../auth/utils/authStorage.js";
 import {
   applyRoleDesignationOverrides,
+  applyUserLocalOverrides,
   buildUserUpdatePayload,
   isUserInactive,
 } from "../utils/userUtils.js";
+import {
+  isDisabledTraineeRecord,
+  isDojoTrainee,
+  isExcludedEmployeeDesignation,
+  isRegularEmployeeUser,
+} from "../utils/traineeUtils.js";
 
 const toSafeStr = (val) => {
   if (val === null || val === undefined) return "";
@@ -87,6 +94,13 @@ export const isOperatorUserRecord = (user, excludeUserId = null) => {
     return false;
   }
 
+  if (isDisabledTraineeRecord(user)) {
+    return false;
+  }
+  if (isDojoTrainee(user) && user.isDepartmentAssigned !== true) {
+    return false;
+  }
+
   const roleStr = (
     toSafeStr(user.role) ||
     toSafeStr(user.roleName) ||
@@ -95,34 +109,32 @@ export const isOperatorUserRecord = (user, excludeUserId = null) => {
     toSafeStr(user.role_type)
   ).toLowerCase();
 
-  const desigStr = toSafeStr(user.designation).toLowerCase();
-  const categoryStr = toSafeStr(user.category).toLowerCase();
+  const desigStr = toSafeStr(user.designation);
 
-  if (PRIVILEGED_ROLES.has(roleStr) || PRIVILEGED_ROLES.has(desigStr)) {
+  if (
+    PRIVILEGED_ROLES.has(roleStr) ||
+    isExcludedEmployeeDesignation(roleStr) ||
+    isExcludedEmployeeDesignation(desigStr)
+  ) {
     return false;
+  }
+
+  if (isRegularEmployeeUser(user)) {
+    return true;
   }
 
   if (
     user.isOperator === true ||
     user.is_operator === true ||
     user.isEmployee === true ||
-    user.is_employee === true
-  ) {
-    return true;
-  }
-
-  if (
-    desigStr === "operator" ||
-    desigStr.includes("operator") ||
+    user.is_employee === true ||
     roleStr === "operator" ||
-    roleStr === "employee" ||
-    roleStr.includes("operator") ||
-    categoryStr === "operator"
+    roleStr === "employee"
   ) {
     return true;
   }
 
-  return false;
+  return Boolean(desigStr && !isExcludedEmployeeDesignation(desigStr));
 };
 
 /**
@@ -405,7 +417,45 @@ const UserApi = {
     let candidateUsers = [];
 
     const filterForDepartmentOperators = (rawList) => {
-      const withOverrides = applyRoleDesignationOverrides(rawList);
+      let localUsersV2 = [];
+      try {
+        if (typeof window !== "undefined") {
+          const rawV2 = localStorage.getItem("lms_users_v2");
+          const parsedV2 = rawV2 ? JSON.parse(rawV2) : [];
+          if (Array.isArray(parsedV2)) localUsersV2 = parsedV2;
+        }
+      } catch {
+        localUsersV2 = [];
+      }
+
+      const withLocalOverrides = applyUserLocalOverrides(
+        Array.isArray(rawList) ? rawList : []
+      );
+      const seenKeys = new Set(
+        withLocalOverrides
+          .map((u) =>
+            u?.payCode
+              ? `pay:${String(u.payCode).trim().toLowerCase()}`
+              : u?.id != null
+                ? `id:${String(u.id)}`
+                : ""
+          )
+          .filter(Boolean)
+      );
+      const mergedWithV2 = [...withLocalOverrides];
+      localUsersV2.forEach((u) => {
+        if (!u || typeof u !== "object") return;
+        const k = u?.payCode
+          ? `pay:${String(u.payCode).trim().toLowerCase()}`
+          : u?.id != null
+            ? `id:${String(u.id)}`
+            : "";
+        if (k && seenKeys.has(k)) return;
+        if (k) seenKeys.add(k);
+        mergedWithV2.push(u);
+      });
+
+      const withOverrides = applyRoleDesignationOverrides(mergedWithV2);
       const deptFiltered = scopeByDepartment
         ? withOverrides.filter((u) =>
             doesUserMatchDepartment(u, { departmentId, departmentName })

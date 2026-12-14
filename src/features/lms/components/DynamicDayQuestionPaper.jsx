@@ -18,6 +18,7 @@ import {
   DOJO_DAY_PAPERS_STORAGE_KEY,
   DOJO_DAY_PAPER_EVENT,
   getStoredDojoDayPaper,
+  resolvePaperAllottedMinutes,
 } from "@/features/dojoTrainer/utils/dojoDayPapersStorage.js";
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz";
@@ -67,6 +68,7 @@ const DynamicDayQuestionPaper = ({
   submission = null,
   submitLabel = "Submit",
   submitRef = null,
+  validateHeaderBeforeSubmit = false,
 } = {}) => {
   const canonicalDayType = normalizeDayType(dayType);
   const dayLabel =
@@ -82,7 +84,7 @@ const DynamicDayQuestionPaper = ({
   const [paperError, setPaperError] = useState(null);
 
   const [info, setInfo] = useState({
-    time: "30 मिनट",
+    time: "",
     date: "",
     name: "",
     designation: "",
@@ -90,6 +92,9 @@ const DynamicDayQuestionPaper = ({
     unit: "",
     ...initialInfo,
   });
+  const [headerErrors, setHeaderErrors] = useState({});
+  const [headerValidationError, setHeaderValidationError] = useState("");
+  const headerBoxRef = useRef(null);
 
   const [pageIndex, setPageIndex] = useState(0);
   const controlRef = useRef(null);
@@ -230,12 +235,11 @@ const DynamicDayQuestionPaper = ({
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      const durationText =
-        paper.raw?.duration_label ||
-        (paper.meta?.duration ? `${paper.meta.duration} मिनट` : "30 मिनट");
+      const allottedMinutes = resolvePaperAllottedMinutes(paper);
+      const durationText = `${allottedMinutes} मिनट`;
       setInfo((prev) => ({
         ...prev,
-        time: prev.time || durationText,
+        time: durationText,
       }));
     });
     return () => {
@@ -317,15 +321,53 @@ const DynamicDayQuestionPaper = ({
 
   const handleInfoChange = (field) => (event) => {
     if (isViewMode) return;
+    const nextVal = event.target.value;
     setInfo((prev) => ({
       ...prev,
-      [field]: event.target.value,
+      [field]: nextVal,
     }));
+    const errorKey = field === "designation" ? "qualification" : field;
+    if (String(nextVal || "").trim() !== "") {
+      setHeaderErrors((prev) => {
+        if (!prev[errorKey]) return prev;
+        const next = { ...prev, [errorKey]: false };
+        if (!Object.values(next).some(Boolean)) {
+          setHeaderValidationError("");
+        }
+        return next;
+      });
+    }
   };
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
-    if (isViewMode || submitting || !paper) return;
+    if (isViewMode || submitting || !paper) return false;
+
+    if (validateHeaderBeforeSubmit) {
+      const missing = {
+        date: String(info.date || "").trim() === "",
+        name: String(info.name || "").trim() === "",
+        qualification:
+          String(info.qualification || info.designation || "").trim() === "",
+        unit: String(info.unit || "").trim() === "",
+      };
+      if (Object.values(missing).some(Boolean)) {
+        setHeaderErrors(missing);
+        setHeaderValidationError(
+          "Please fill in all required header fields before submitting the paper."
+        );
+        setPageIndex(0);
+        setTimeout(() => {
+          headerBoxRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }, 60);
+        return false;
+      }
+      setHeaderErrors({});
+      setHeaderValidationError("");
+    }
 
     const scoreSummary = calculatePaperScore(sections, answers, passPercentage);
 
@@ -703,7 +745,19 @@ const DynamicDayQuestionPaper = ({
                         </div>
                       </div>
 
-                      <div className="mt-4 border border-black px-5 py-4">
+                      <div
+                        ref={headerBoxRef}
+                        className={`mt-4 border px-5 py-4 ${
+                          headerValidationError
+                            ? "border-rose-500 bg-rose-50/30"
+                            : "border-black"
+                        }`}
+                      >
+                        {headerValidationError && (
+                          <div className="mb-3 rounded border border-rose-300 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-700">
+                            {headerValidationError}
+                          </div>
+                        )}
                         <div className="flex items-center text-[12px]">
                           <span>अंक -</span>
                           <span className="ml-2">
@@ -715,16 +769,7 @@ const DynamicDayQuestionPaper = ({
 
                         <div className="mt-4 grid grid-cols-2 text-[12px]">
                           <div className="flex items-center">
-                            <span>समय -</span>
-                            <input
-                              type="text"
-                              value={info.time}
-                              readOnly={isViewMode}
-                              onChange={handleInfoChange("time")}
-                              className={`ml-2 w-[150px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                                isViewMode ? "cursor-default font-medium" : ""
-                              }`}
-                            />
+                            <span>समय - {resolvePaperAllottedMinutes(paper)} मिनट</span>
                           </div>
 
                           <div className="flex items-center">
@@ -734,9 +779,12 @@ const DynamicDayQuestionPaper = ({
                               value={info.date}
                               readOnly={isViewMode}
                               onChange={handleInfoChange("date")}
-                              className={`ml-2 w-[180px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                                isViewMode ? "cursor-default font-medium" : ""
-                              }`}
+                              placeholder={headerErrors.date ? "Required" : ""}
+                              className={`ml-2 w-[180px] border-0 border-b px-1 outline-none ${
+                                headerErrors.date
+                                  ? "border-b-2 border-rose-600 bg-rose-50/70 placeholder:text-rose-500"
+                                  : "border-dotted border-black bg-transparent"
+                              } ${isViewMode ? "cursor-default font-medium" : ""}`}
                             />
                           </div>
                         </div>
@@ -748,9 +796,12 @@ const DynamicDayQuestionPaper = ({
                             value={info.name}
                             readOnly={isViewMode}
                             onChange={handleInfoChange("name")}
-                            className={`mx-2 w-[240px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                              isViewMode ? "cursor-default font-medium" : ""
-                            }`}
+                            placeholder={headerErrors.name ? "Required" : ""}
+                            className={`mx-2 w-[240px] border-0 border-b px-1 outline-none ${
+                              headerErrors.name
+                                ? "border-b-2 border-rose-600 bg-rose-50/70 placeholder:text-rose-500"
+                                : "border-dotted border-black bg-transparent"
+                            } ${isViewMode ? "cursor-default font-medium" : ""}`}
                           />
 
                           <span className="whitespace-nowrap">क्वालिफिकेशन</span>
@@ -759,9 +810,12 @@ const DynamicDayQuestionPaper = ({
                             value={qualificationValue}
                             readOnly={isViewMode}
                             onChange={handleInfoChange(qualificationField)}
-                            className={`mx-2 w-[220px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                              isViewMode ? "cursor-default font-medium" : ""
-                            }`}
+                            placeholder={headerErrors.qualification ? "Required" : ""}
+                            className={`mx-2 w-[220px] border-0 border-b px-1 outline-none ${
+                              headerErrors.qualification
+                                ? "border-b-2 border-rose-600 bg-rose-50/70 placeholder:text-rose-500"
+                                : "border-dotted border-black bg-transparent"
+                            } ${isViewMode ? "cursor-default font-medium" : ""}`}
                           />
 
                           <span className="whitespace-nowrap">यूनिट नाम</span>
@@ -770,9 +824,12 @@ const DynamicDayQuestionPaper = ({
                             value={info.unit}
                             readOnly={isViewMode}
                             onChange={handleInfoChange("unit")}
-                            className={`ml-2 w-[180px] border-0 border-b border-dotted border-black bg-transparent px-1 outline-none ${
-                              isViewMode ? "cursor-default font-medium" : ""
-                            }`}
+                            placeholder={headerErrors.unit ? "Required" : ""}
+                            className={`ml-2 w-[180px] border-0 border-b px-1 outline-none ${
+                              headerErrors.unit
+                                ? "border-b-2 border-rose-600 bg-rose-50/70 placeholder:text-rose-500"
+                                : "border-dotted border-black bg-transparent"
+                            } ${isViewMode ? "cursor-default font-medium" : ""}`}
                           />
                         </div>
                       </div>

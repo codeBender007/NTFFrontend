@@ -83,9 +83,6 @@ export default function DojoQuestionPapersPage() {
           <h2 className="text-base sm:text-xl font-bold font-serif tracking-tight text-white">
             Edit Question Papers
           </h2>
-          <p className="text-xs text-sky-100/85 mt-0.5">
-            Manage Day 1 and Day 2 question papers and answer keys synced with the Trainee Portal
-          </p>
         </div>
       </div>
 

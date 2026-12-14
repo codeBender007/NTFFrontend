@@ -234,17 +234,17 @@ export default function Attendance() {
 
       const activeFromDate = String(
         periodDatesOverride?.fromDate ||
-          activeFilters.fromDate ||
-          activeFilters.startDate ||
-          selectedPeriodObj?.fromDate ||
-          ''
+        activeFilters.fromDate ||
+        activeFilters.startDate ||
+        selectedPeriodObj?.fromDate ||
+        ''
       ).trim()
       const activeToDate = String(
         periodDatesOverride?.toDate ||
-          activeFilters.toDate ||
-          activeFilters.endDate ||
-          selectedPeriodObj?.toDate ||
-          ''
+        activeFilters.toDate ||
+        activeFilters.endDate ||
+        selectedPeriodObj?.toDate ||
+        ''
       ).trim()
 
       if (activeFromDate) {
@@ -1581,10 +1581,10 @@ export default function Attendance() {
                         key={col}
                         rowSpan={2}
                         className={`sticky top-0 z-30 py-2 px-2 font-bold text-center border-b border-r border-[#153e7e] text-[11px] whitespace-nowrap ${col === 'Paid_Days'
-                            ? 'bg-[#0284c7] text-white min-w-[70px]'
-                            : col === 'ABS'
-                              ? 'bg-[#881337] text-white min-w-[50px]'
-                              : 'bg-[#0b295c] min-w-[48px]'
+                          ? 'bg-[#0284c7] text-white min-w-[70px]'
+                          : col === 'ABS'
+                            ? 'bg-[#881337] text-white min-w-[50px]'
+                            : 'bg-[#0b295c] min-w-[48px]'
                           }`}
                       >
                         {col}

@@ -1225,6 +1225,7 @@ export default function TraineeDashboard({ activeView = "exam" }) {
                 initialInfo={initialInfo}
                 submitLabel="Submit Exam"
                 submitRef={submitPaperRef}
+                validateHeaderBeforeSubmit={true}
                 onSubmitSuccess={handleExamSubmitSuccess}
               />
             )}
@@ -1233,6 +1234,7 @@ export default function TraineeDashboard({ activeView = "exam" }) {
                 initialInfo={initialInfo}
                 submitLabel="Submit Exam"
                 submitRef={submitPaperRef}
+                validateHeaderBeforeSubmit={true}
                 onSubmitSuccess={handleExamSubmitSuccess}
               />
             )}
@@ -1242,6 +1244,7 @@ export default function TraineeDashboard({ activeView = "exam" }) {
                 initialInfo={initialInfo}
                 submitLabel="Submit Exam"
                 submitRef={submitPaperRef}
+                validateHeaderBeforeSubmit={true}
                 onSubmitSuccess={handleExamSubmitSuccess}
               />
             )}

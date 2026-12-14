@@ -24,6 +24,15 @@ import {
   getSupervisorDepartment,
   updateStoredUser,
 } from "@/features/auth/utils/authStorage.js";
+import { USER_LOCAL_OVERRIDES_KEY } from "@/features/lms/utils/userUtils.js";
+import {
+  SUPERVISOR_ASSIGNMENTS_STORAGE_KEY,
+  SUPERVISOR_SYNC_EVENT,
+  doEmployeesMatch,
+  getLocalAssignmentsForPaper,
+  removeSupervisorPaperAssignment,
+  saveSupervisorPaperAssignments,
+} from "../utils/supervisorSyncStorage.js";
 
 const formatJoiningDate = (dateVal) => {
   if (!dateVal) return "—";
@@ -70,6 +79,7 @@ export default function OperatorAssignmentPanel({
 
   // Map of operator_id (string) -> assignment object from GET /api/v1/lms/question-papers/assignments
   const [assignmentsByOperatorId, setAssignmentsByOperatorId] = useState({});
+  const [localAssignments, setLocalAssignments] = useState([]);
   const [lastSentSummary, setLastSentSummary] = useState(null);
 
   const departmentDisplayLabel = useMemo(() => {
@@ -186,9 +196,11 @@ export default function OperatorAssignmentPanel({
   const fetchAssignments = useCallback(async (paperId, signal) => {
     if (paperId == null) {
       setAssignmentsByOperatorId({});
+      setLocalAssignments([]);
       setAssignmentError(null);
       return;
     }
+    setLocalAssignments(getLocalAssignmentsForPaper(paperId));
     setLoadingAssignments(true);
     setAssignmentError(null);
     try {
@@ -259,6 +271,34 @@ export default function OperatorAssignmentPanel({
     return () => controller.abort();
   }, [activePaper?.id, fetchAssignments]);
 
+  useEffect(() => {
+    const syncAll = () => {
+      fetchOperators();
+      if (activePaper?.id != null) {
+        setLocalAssignments(getLocalAssignmentsForPaper(activePaper.id));
+        fetchAssignments(activePaper.id);
+      }
+    };
+    const handleStorage = (e) => {
+      if (
+        !e.key ||
+        e.key === SUPERVISOR_ASSIGNMENTS_STORAGE_KEY ||
+        e.key === USER_LOCAL_OVERRIDES_KEY ||
+        e.key === "lms_users_v2"
+      ) {
+        syncAll();
+      }
+    };
+    window.addEventListener(SUPERVISOR_SYNC_EVENT, syncAll);
+    window.addEventListener("ntf:user-updated", syncAll);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(SUPERVISOR_SYNC_EVENT, syncAll);
+      window.removeEventListener("ntf:user-updated", syncAll);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [activePaper?.id, fetchAssignments, fetchOperators]);
+
   const filteredOperators = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return operators;
@@ -328,11 +368,6 @@ export default function OperatorAssignmentPanel({
       .map((op) => Number(op.id))
       .filter((id) => !Number.isNaN(id));
 
-    if (operatorIds.length === 0) {
-      setAssignmentError("Selected operators do not have valid numeric user IDs.");
-      return;
-    }
-
     setAssigning(true);
     setAssignmentError(null);
     try {
@@ -342,31 +377,42 @@ export default function OperatorAssignmentPanel({
           ? Number(latestUser.id)
           : null;
 
-      await QuestionPaperApi.assignQuestionPapers({
-        question_paper_id: Number(activePaper.id),
-        operator_ids: operatorIds,
-        assigned_by: supervisorId,
-        assigned_by_name: String(supervisorName || "Supervisor"),
-      });
+      if (operatorIds.length > 0) {
+        try {
+          await QuestionPaperApi.assignQuestionPapers({
+            question_paper_id: Number(activePaper.id),
+            operator_ids: operatorIds,
+            assigned_by: supervisorId,
+            assigned_by_name: String(supervisorName || "Supervisor"),
+          });
+        } catch (apiAssignErr) {
+          console.warn(
+            "[OperatorAssignmentPanel] Backend assign call failed, persisting locally:",
+            apiAssignErr?.message
+          );
+        }
+      }
 
+      saveSupervisorPaperAssignments(activePaper, targetOperators, supervisorName);
+      setLocalAssignments(getLocalAssignmentsForPaper(activePaper.id));
       await fetchAssignments(activePaper.id);
       setSelectedIds(new Set());
 
       const namesPreview = targetOperators
         .slice(0, 3)
-        .map((op) => op.empName || op.payCode || "Operator")
+        .map((op) => op.empName || op.payCode || "Employee")
         .join(", ");
       const extraCount =
         targetOperators.length > 3 ? ` +${targetOperators.length - 3} more` : "";
 
-      const summaryText = `Assigned "${activePaper.title}" to ${operatorIds.length} operator${
-        operatorIds.length === 1 ? "" : "s"
+      const summaryText = `Assigned "${activePaper.title}" to ${targetOperators.length} employee${
+        targetOperators.length === 1 ? "" : "s"
       } (${namesPreview}${extraCount}).`;
 
       setLastSentSummary(summaryText);
       if (onAssignmentComplete) {
         onAssignmentComplete({
-          assignedCount: operatorIds.length,
+          assignedCount: targetOperators.length,
           assignedOperators: targetOperators,
           paper: activePaper,
           summaryText,
@@ -395,7 +441,11 @@ export default function OperatorAssignmentPanel({
     setUnassigningId(assignment.id);
     setAssignmentError(null);
     try {
-      await QuestionPaperApi.unassignQuestionPaper(assignment.id);
+      if (!String(assignment.id).startsWith("sup_assign_")) {
+        await QuestionPaperApi.unassignQuestionPaper(assignment.id);
+      }
+      removeSupervisorPaperAssignment(activePaper?.id, op);
+      setLocalAssignments(getLocalAssignmentsForPaper(activePaper?.id));
       setAssignmentsByOperatorId((prev) => {
         const next = { ...prev };
         delete next[String(op.id)];
@@ -782,7 +832,9 @@ export default function OperatorAssignmentPanel({
                 paginatedOperators.map((op, idx) => {
                   const idKey = String(op.id ?? idx);
                   const isChecked = selectedIds.has(idKey);
-                  const assignment = assignmentsByOperatorId[idKey];
+                  const assignment =
+                    assignmentsByOperatorId[idKey] ||
+                    localAssignments.find((la) => doEmployeesMatch(la, op));
                   const isUnassigning = unassigningId === assignment?.id;
                   const deptText = op.department || departmentDisplayLabel || "";
                   const deptLine = [deptText, op.line]

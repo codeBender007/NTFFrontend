@@ -40,6 +40,7 @@ import {
 } from "../utils/userUtils.js";
 import { createId, formatDate } from "../utils/operatorUtils.js";
 import {
+  DOJO_TRAINEE_DESIGNATION,
   TRAINING_DAY_OPTIONS,
   TRAINING_STAGE_OPTIONS,
   TRAINING_STATUS_OPTIONS,
@@ -50,6 +51,7 @@ import {
   generateEmployeeCodesFromTrainee,
   getTraineeRecordKey,
   isDisabledTraineeRecord,
+  isDojoTrainee,
   mergeBackendUsersWithTrainees,
   removeStoredTraineeRecord,
   resolveTraineeId,
@@ -696,7 +698,7 @@ const TraineeEmployees = ({
         apiUsers.forEach((u) => {
           const d = String(u?.designation || "").trim();
           const lower = d.toLowerCase();
-          if (d && lower !== "trainee" && !seenDesigs.has(lower)) {
+          if (d && !isDojoTrainee(d) && !seenDesigs.has(lower)) {
             seenDesigs.add(lower);
             mergedDesigs.push(d);
           }
@@ -986,9 +988,10 @@ const TraineeEmployees = ({
       empName: "",
       email: "",
       joiningDate: todayIso,
+      dateOfJoining: todayIso,
       isDojo: "Yes",
-      designation: "Operator",
-      skillLevel: "Level 0",
+      designation: DOJO_TRAINEE_DESIGNATION,
+      skillLevel: 0,
       department: "",
       departmentId: null,
       subDepartment: "",
@@ -1071,7 +1074,9 @@ const TraineeEmployees = ({
     }
 
     const empName = String(form.empName || "").trim();
-    const payCode = String(form.payCode || "").trim();
+    const rawPayCode = String(form.payCode || "").trim();
+    const withoutTrnPrefix = rawPayCode.replace(/^trn[-_\s]*/i, "");
+    const payCode = withoutTrnPrefix ? `TRN${withoutTrnPrefix}` : "";
     const email = String(form.email || "").trim();
 
     if (!empName) {
@@ -1102,6 +1107,15 @@ const TraineeEmployees = ({
         (editingTrainee?.backendUserId != null
           ? String(editingTrainee.backendUserId)
           : String(recordId));
+      const resolvedJoiningDate =
+        form.joiningDate ||
+        form.dateOfJoining ||
+        new Date().toISOString().slice(0, 10);
+      const resolvedDesignation = editingTrainee
+        ? form.designation?.trim() || DOJO_TRAINEE_DESIGNATION
+        : DOJO_TRAINEE_DESIGNATION;
+      const resolvedPassword =
+        form.password || editingTrainee?.password || "";
 
       const baseRecord = {
         ...(editingTrainee || {}),
@@ -1113,13 +1127,22 @@ const TraineeEmployees = ({
         name: empName,
         payCode,
         email,
-        joiningDate:
-          form.joiningDate || new Date().toISOString().slice(0, 10),
-        dateOfJoining:
-          form.joiningDate || new Date().toISOString().slice(0, 10),
+        cardNo: editingTrainee?.cardNo || "",
+        cardNumber: editingTrainee?.cardNumber || "",
+        password: resolvedPassword,
+        designation: resolvedDesignation,
+        isDojo: "Yes",
+        isActive: true,
+        active: true,
+        is_active: true,
+        isDisabled: false,
+        status: "Active",
+        joiningDate: resolvedJoiningDate,
+        dateOfJoining: resolvedJoiningDate,
         trainingDay: normalizedDay,
         trainingStatus: normalizedStatus,
         isDepartmentAssigned: false,
+        _localAdded: !editingTrainee || Boolean(editingTrainee?._localAdded),
       };
 
       const progress = computeTraineeProgress(baseRecord);
@@ -1129,14 +1152,14 @@ const TraineeEmployees = ({
         trainingDay: progress.trainingDay,
         trainingStage: progress.trainingStage,
         trainingStatus: progress.trainingStatus,
-        skillLevel: progress.skillLevel,
+        skillLevel: editingTrainee ? progress.skillLevel : 0,
         hasJoiningDate: progress.hasJoiningDate,
         isCompleted: progress.isCompleted,
         isDepartmentAssigned: false,
       };
       savedEntry.traineeKey = getTraineeRecordKey(savedEntry);
 
-      // If this trainee already exists on the backend (/lms/users/), keep backend basic info in sync
+      // Keep backend /lms/users/ in sync when creating or updating
       if (
         savedEntry.backendUserId != null &&
         Number.isFinite(Number(savedEntry.backendUserId))
@@ -1151,9 +1174,33 @@ const TraineeEmployees = ({
         } catch (syncErr) {
           console.warn("Could not sync trainee edit to backend user:", syncErr?.message);
         }
+      } else if (!editingTrainee) {
+        try {
+          const createPayload = buildUserPayloadFromTrainee(
+            savedEntry,
+            { departments, subDepartments, lines, machines, plants },
+            false
+          );
+          const createRes = await UserApi.createUser(createPayload);
+          const createdUser =
+            createRes?.data?.user ?? createRes?.data?.data ?? createRes?.data;
+          if (createdUser && createdUser.id != null) {
+            savedEntry.backendUserId = createdUser.id;
+            savedEntry.id = createdUser.id;
+            savedEntry.traineeKey = getTraineeRecordKey(savedEntry);
+          }
+        } catch (createErr) {
+          console.warn("Could not create trainee on backend users API, keeping local Users Table sync:", createErr?.message);
+        }
       }
 
       upsertStoredTraineeRecord(savedEntry);
+      saveUserLocalOverride(savedEntry);
+      window.dispatchEvent(
+        new CustomEvent("ntf:user-updated", {
+          detail: savedEntry,
+        })
+      );
 
       setTrainees((prev) => {
         const exists = prev.some((t) => t.traineeKey === savedEntry.traineeKey);
@@ -1232,7 +1279,7 @@ const TraineeEmployees = ({
 
     const rawDesig = String(trainee.designation || "").trim();
     const defaultDesignation =
-      rawDesig && !/trainee/i.test(rawDesig) ? rawDesig : "Operator";
+      rawDesig && !isDojoTrainee(rawDesig) ? rawDesig : "Operator";
     const generatedCodes = generateEmployeeCodesFromTrainee(trainee);
 
     setAssignForm({
@@ -1313,9 +1360,9 @@ const TraineeEmployees = ({
       setAssignModalError("Please select a valid Department for the chosen Plant.");
       return;
     }
-    if (!cleanDesignation || /^trainee$/i.test(cleanDesignation)) {
+    if (!cleanDesignation || isDojoTrainee(cleanDesignation)) {
       setAssignModalError(
-        "Please select a valid non-Trainee Designation / Role."
+        "Please select a valid non-DOJO Trainee Designation / Role."
       );
       return;
     }
@@ -2325,13 +2372,13 @@ const TraineeEmployees = ({
                       />
                       <p className="mb-1 text-sm font-semibold text-slate-600">
                         {hasActiveFilters
-                          ? "No DOJO employees match your current filters."
-                          : "No DOJO employees currently in 3-day DOJO training."}
+                          ? "No DOJO Trainees match your current filters."
+                          : "No DOJO Trainees found"}
                       </p>
                       <p className="mb-4 text-xs text-slate-400">
                         {hasActiveFilters
-                          ? "Try clearing search or filter criteria to view all DOJO employees."
-                          : "Add a new DOJO employee or upload an Excel sheet to begin 3-day DOJO training."}
+                          ? "Try clearing search or filter criteria to view all DOJO Trainees."
+                          : "Create a DOJO Trainee from Dojo Management or the LMS Users page to begin 3-day DOJO training."}
                       </p>
                       {hasActiveFilters ? (
                         <button

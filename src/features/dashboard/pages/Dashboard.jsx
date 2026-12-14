@@ -67,6 +67,7 @@ const CHART_FETCHERS = {
     scopeToCurrentMonth: true,
     fallbackError: 'Unable to load Daily Salary Distribution data.',
   },
+
   dailyAbsenteeism: {
     fetch: (params, config) => DashboardApi.getDailyAbsenteeism(params, config),
     normalize: normalizeDailyAbsenteeismData,

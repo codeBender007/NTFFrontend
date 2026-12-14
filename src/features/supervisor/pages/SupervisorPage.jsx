@@ -11,6 +11,10 @@ import QuestionPaperApi, {
 } from "@/features/lms/services/QuestionPaperApi.js";
 import OperatorAssignmentPanel from "../components/OperatorAssignmentPanel.jsx";
 import SubmittedPapersPanel from "../components/SubmittedPapersPanel.jsx";
+import Day4To10TrainingPanel from "../components/Day4To10TrainingPanel.jsx";
+import L2TrainingManagementPanel from "../components/L2TrainingManagementPanel.jsx";
+import SupervisorTrainingSchedulePanel from "../components/SupervisorTrainingSchedulePanel.jsx";
+import SupervisorTrainingFeedbackPanel from "../components/SupervisorTrainingFeedbackPanel.jsx";
 
 /**
  * Supervisor Portal Route Views (rendered inside persistent SupervisorLayout):
@@ -300,6 +304,46 @@ export default function SupervisorPage({ mode = "create" }) {
         <SubmittedPapersPanel
           supervisorName={supervisorName}
           onGradeSaved={(summaryText) => {
+            showToast(summaryText);
+          }}
+        />
+      )}
+
+      {/* VIEW 6: Day 4-10 Training (L2 Check Sheet) */}
+      {mode === "day4-10" && (
+        <Day4To10TrainingPanel
+          supervisorName={supervisorName}
+          onSheetSaved={(summaryText) => {
+            showToast(summaryText);
+          }}
+        />
+      )}
+
+      {/* VIEW 7: L2 Training Management */}
+      {mode === "l2-management" && (
+        <L2TrainingManagementPanel
+          supervisorName={supervisorName}
+          onStatusUpdated={(summaryText) => {
+            showToast(summaryText);
+          }}
+        />
+      )}
+
+      {/* VIEW 8: Training Schedule Sheet */}
+      {mode === "training-schedule" && (
+        <SupervisorTrainingSchedulePanel
+          supervisorName={supervisorName}
+          onSheetSent={(summaryText) => {
+            showToast(summaryText);
+          }}
+        />
+      )}
+
+      {/* VIEW 9: Training Feedback Sheet */}
+      {mode === "training-feedback" && (
+        <SupervisorTrainingFeedbackPanel
+          supervisorName={supervisorName}
+          onFeedbackSent={(summaryText) => {
             showToast(summaryText);
           }}
         />

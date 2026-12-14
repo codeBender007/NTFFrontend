@@ -33,6 +33,7 @@ import {
   formatExportFilename,
   validateUserHierarchySubmission,
   applyUserLocalOverrides,
+  USER_LOCAL_OVERRIDES_KEY,
 } from "../utils/userUtils";
 import { formatDate } from "../utils/operatorUtils";
 import DepartmentApi from "../services/DepartmentApi";
@@ -42,6 +43,11 @@ import MachinesApi from "../services/MachinesApi";
 import PlantApi from "../services/PlantApi";
 import UserApi from "../services/UserApi";
 import { isAuthenticated, clearSession } from "../../auth/utils/authStorage";
+import {
+  DOJO_TRAINEE_DESIGNATION,
+  isDisabledTraineeRecord,
+  isDojoTrainee,
+} from "../utils/traineeUtils";
 import { useToast } from "@/hooks/useToast.js";
 import {
   parseExcelFile,
@@ -162,7 +168,9 @@ const mapUsersFromApi = (data) => {
         : Array.isArray(data?.users)
           ? data.users
           : [];
-  return applyUserLocalOverrides(list.map(mapUserFromApi));
+  return applyUserLocalOverrides(list.map(mapUserFromApi)).filter(
+    (u) => !isDisabledTraineeRecord(u),
+  );
 };
 
 const USER_TABLE_COLUMNS = [
@@ -545,6 +553,7 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [formError, setFormError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -975,10 +984,15 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
             navigate("/");
             return;
           }
-          setUsers([]);
-          setLoadError(
-            getApiErrorMessage(error, "Unable to load users. Please try again."),
+          const localOnlyUsers = applyUserLocalOverrides([]).filter(
+            (u) => !isDisabledTraineeRecord(u),
           );
+          setUsers(localOnlyUsers);
+          if (localOnlyUsers.length === 0) {
+            setLoadError(
+              getApiErrorMessage(error, "Unable to load users. Please try again."),
+            );
+          }
         }
         console.error("Get users API error:", error);
       } finally {
@@ -1017,6 +1031,20 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
 
     const handleUserUpdated = (event) => {
       const detail = event?.detail;
+      if (detail && isDisabledTraineeRecord(detail)) {
+        setUsers((prev) =>
+          prev.filter((u) => {
+            const dId = detail.id != null ? String(detail.id) : "";
+            const dPay = detail.payCode ? String(detail.payCode).trim().toLowerCase() : "";
+            const uPay = String(u.payCode || "").trim().toLowerCase();
+            return !(
+              (dId && String(u.id) === dId) ||
+              (dPay && uPay === dPay)
+            );
+          }),
+        );
+        return;
+      }
       if (detail && detail._localAdded) {
         setUsers((prev) => {
           const dId = detail.id != null ? String(detail.id) : "";
@@ -1052,12 +1080,20 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       refreshUsers();
     };
 
+    const handleStorageSync = (e) => {
+      if (e.key === USER_LOCAL_OVERRIDES_KEY) {
+        refreshUsers();
+      }
+    };
+
     window.addEventListener("ntf:user-role-updated", handleRoleSync);
     window.addEventListener("ntf:user-updated", handleUserUpdated);
+    window.addEventListener("storage", handleStorageSync);
 
     return () => {
       window.removeEventListener("ntf:user-role-updated", handleRoleSync);
       window.removeEventListener("ntf:user-updated", handleUserUpdated);
+      window.removeEventListener("storage", handleStorageSync);
     };
   }, [refreshUsers, setUsers]);
 
@@ -1237,6 +1273,7 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     };
 
     setForm(formWithSno);
+    setFormError("");
     setShowPassword(false);
     setFormModalOpen(true);
     if (plants.length === 0 && !loadingPlants && !loadingDropdowns) {
@@ -1350,6 +1387,7 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       plantId: reconciledHierarchy.plantId,
       password: "",
     });
+    setFormError("");
     setShowPassword(false);
     setFormModalOpen(true);
     if (plants.length === 0 && !loadingPlants && !loadingDropdowns) {
@@ -1371,15 +1409,18 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
     }
 
     const empName = form.empName?.trim();
-    const isTraineeDesignation =
-      String(form.designation || "").trim().toLowerCase() === "trainee";
+    const isTraineeDesignation = isDojoTrainee(form);
     let payCode = form.payCode?.trim() || "";
     if (isTraineeDesignation && payCode) {
       const withoutPrefix = payCode.replace(/^trn[-_\s]*/i, "");
       payCode = `TRN${withoutPrefix}`;
     }
     const email = form.email?.trim();
-    const nextForm = { ...form, empName, email, payCode };
+    const skillLevel =
+      isTraineeDesignation && !editingUser
+        ? form.skillLevel?.trim() || "Level 0"
+        : form.skillLevel;
+    const nextForm = { ...form, empName, email, payCode, skillLevel };
 
     if (!empName) {
       showToast("Please enter employee name.");
@@ -1396,10 +1437,84 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       modalLoadingDepts,
     });
     if (hierarchyValidationError) {
+      setFormError(hierarchyValidationError);
       showToast(hierarchyValidationError);
       return;
     }
 
+    // Enforce at most one active Supervisor per Department
+    if (
+      String(nextForm.designation || "").trim().toLowerCase() === "supervisor" &&
+      !isUserInactive(nextForm)
+    ) {
+      const targetDeptName = String(
+        nextForm.department || nextForm.departmentName || "",
+      )
+        .trim()
+        .toLowerCase();
+      const targetDeptId =
+        nextForm.departmentId != null && String(nextForm.departmentId).trim() !== ""
+          ? String(nextForm.departmentId).trim()
+          : "";
+
+      if (targetDeptName || targetDeptId) {
+        let storedUsersV2 = [];
+        try {
+          const rawV2 = localStorage.getItem("lms_users_v2");
+          const parsedV2 = rawV2 ? JSON.parse(rawV2) : [];
+          if (Array.isArray(parsedV2)) storedUsersV2 = parsedV2;
+        } catch {
+          storedUsersV2 = [];
+        }
+
+        const editingIdStr =
+          editingUser?.id != null ? String(editingUser.id).trim() : "";
+        const editingPayStr = editingUser?.payCode
+          ? String(editingUser.payCode).trim().toLowerCase()
+          : "";
+
+        const existingSupervisor = [...users, ...storedUsersV2].find((u) => {
+          if (!u || typeof u !== "object") return false;
+          if (isUserInactive(u) || isDisabledTraineeRecord(u)) return false;
+
+          const uIdStr = u.id != null ? String(u.id).trim() : "";
+          const uPayStr = u.payCode ? String(u.payCode).trim().toLowerCase() : "";
+          if (
+            (editingIdStr && uIdStr === editingIdStr) ||
+            (editingPayStr && uPayStr === editingPayStr)
+          ) {
+            return false;
+          }
+
+          if (String(u.designation || "").trim().toLowerCase() !== "supervisor") {
+            return false;
+          }
+
+          const uDeptName = String(u.department || u.departmentName || "")
+            .trim()
+            .toLowerCase();
+          const uDeptId =
+            u.departmentId != null && String(u.departmentId).trim() !== ""
+              ? String(u.departmentId).trim()
+              : "";
+
+          return (
+            (targetDeptName && uDeptName && uDeptName === targetDeptName) ||
+            (targetDeptId && uDeptId && uDeptId === targetDeptId)
+          );
+        });
+
+        if (existingSupervisor) {
+          const msg =
+            "A Supervisor is already assigned to this department. Only one Supervisor is allowed per department.";
+          setFormError(msg);
+          showToast(msg);
+          return;
+        }
+      }
+    }
+
+    setFormError("");
     setSaving(true);
 
     try {
@@ -2054,6 +2169,38 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
       );
     }
 
+    if (field.key === "designation") {
+      return (
+        <div>
+          <input
+            type="text"
+            list="user-designation-options"
+            value={value}
+            onChange={(event) => {
+              const nextDesig = event.target.value;
+              setForm((previous) => {
+                const updated = { ...previous, designation: nextDesig };
+                if (isDojoTrainee(nextDesig) && !editingUser && !previous.skillLevel) {
+                  updated.skillLevel = "Level 0";
+                }
+                return updated;
+              });
+            }}
+            placeholder={field.placeholder || "Select or enter designation"}
+            className={inputClass}
+          />
+          <datalist id="user-designation-options">
+            <option value={DOJO_TRAINEE_DESIGNATION} />
+            <option value="Operator" />
+            <option value="Supervisor" />
+            <option value="HOD" />
+            <option value="Dojo Trainer" />
+            <option value="Admin" />
+          </datalist>
+        </div>
+      );
+    }
+
     if (field.type === "password") {
       return (
         <div className="relative">
@@ -2449,6 +2596,11 @@ const Users = ({ users: propUsers, setUsers: propSetUsers }) => {
             </div>
 
             <div className="max-h-[65vh] overflow-y-auto p-5">
+              {formError && (
+                <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                  {formError}
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {USER_FORM_FIELDS.map((field) => (
                   <div key={field.key}>

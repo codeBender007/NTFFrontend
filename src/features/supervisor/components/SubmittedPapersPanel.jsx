@@ -19,6 +19,11 @@ import QuestionPaperApi, {
 } from "@/features/lms/services/QuestionPaperApi.js";
 import { getDefaultDayPaper } from "@/features/lms/utils/defaultDayPapers.js";
 import { getUser } from "@/features/auth/utils/authStorage.js";
+import {
+  SUPERVISOR_SUBMISSIONS_STORAGE_KEY,
+  SUPERVISOR_SYNC_EVENT,
+  saveLocalSubmissionEvaluation,
+} from "../utils/supervisorSyncStorage.js";
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz";
 
@@ -95,7 +100,23 @@ export default function SubmittedPapersPanel({
   }, []);
 
   useEffect(() => {
-    fetchSubmissions();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) fetchSubmissions();
+    });
+    const handleSync = () => fetchSubmissions();
+    const handleStorage = (e) => {
+      if (!e.key || e.key === SUPERVISOR_SUBMISSIONS_STORAGE_KEY) {
+        fetchSubmissions();
+      }
+    };
+    window.addEventListener(SUPERVISOR_SYNC_EVENT, handleSync);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      active = false;
+      window.removeEventListener(SUPERVISOR_SYNC_EVENT, handleSync);
+      window.removeEventListener("storage", handleStorage);
+    };
   }, [fetchSubmissions]);
 
   const reviewSections = useMemo(
@@ -254,6 +275,17 @@ export default function SubmittedPapersPanel({
             ? updatedModel || item
             : item
         )
+      );
+      saveLocalSubmissionEvaluation(
+        updatedModel || reviewingSubmission,
+        {
+          score: totalObtainedMarks,
+          maxScore: totalMaxMarks,
+          percentage: computedPercentage,
+          remarks,
+          status: "GRADED",
+          isGraded: true,
+        }
       );
 
       const empLabel =

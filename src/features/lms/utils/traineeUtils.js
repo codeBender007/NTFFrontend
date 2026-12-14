@@ -1,5 +1,9 @@
 import { USER_COLUMNS } from "./userSchema.js";
-import { isUserInactive, saveUserLocalOverride } from "./userUtils.js";
+import {
+  applyUserLocalOverrides,
+  isUserInactive,
+  saveUserLocalOverride,
+} from "./userUtils.js";
 import { matchesHierarchyFilterValue } from "@/utils/hierarchyCascade";
 import { matchesDateFilterRange } from "@/utils/dateFilterUtils";
 
@@ -7,305 +11,90 @@ export const TRAINEE_STORAGE_KEY = "ntf_lms_trainee_records_v1";
 export const TRAINEE_SEED_FLAG_KEY = "ntf_lms_trainee_seed_initialized_v2";
 export const TRAINEE_RECORDS_UPDATED_EVENT = "ntf-trainee-records-updated";
 
+export const DOJO_TRAINEE_DESIGNATION = "DOJO Trainee";
+
+/**
+ * Checks whether a user object or designation string matches "DOJO Trainee"
+ * (case-insensitive, trimmed).
+ */
+export const isDojoTrainee = (userOrDesignation) => {
+  if (!userOrDesignation) return false;
+  const raw =
+    typeof userOrDesignation === "string"
+      ? userOrDesignation
+      : userOrDesignation.designation ?? "";
+  return String(raw).trim().toLowerCase().replace(/\s+/g, " ") === "dojo trainee";
+};
+
+/**
+ * Checks whether a user object or designation string matches "HOD"
+ * (case-insensitive, trimmed).
+ */
+export const isHodUser = (userOrDesignation) => {
+  if (!userOrDesignation) return false;
+  const raw =
+    typeof userOrDesignation === "string"
+      ? userOrDesignation
+      : userOrDesignation.designation ?? "";
+  return String(raw).trim().toLowerCase() === "hod";
+};
+
+const EXCLUDED_EMPLOYEE_DESIGNATIONS = new Set([
+  "admin",
+  "super admin",
+  "superadmin",
+  "administrator",
+  "supervisor",
+  "hod",
+  "trainer",
+  "dojo trainer",
+  "trainee",
+  "dojo trainee",
+]);
+
+/**
+ * Returns true if the designation belongs to Admin, Supervisor, Trainer / DOJO Trainer,
+ * or Trainee / DOJO Trainee (case-insensitive, trimmed). Every other designation is
+ * treated as a regular employee designation.
+ */
+export const isExcludedEmployeeDesignation = (designation) => {
+  if (!designation) return false;
+  const normalized = String(designation)
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ");
+  return EXCLUDED_EMPLOYEE_DESIGNATIONS.has(normalized);
+};
+
+/**
+ * Returns true if the user record should access the Employee Portal:
+ * active, not an unpromoted DOJO Trainee, and not Admin / Supervisor / Trainer / Trainee.
+ */
+export const isRegularEmployeeUser = (user) => {
+  if (!user || typeof user !== "object") return false;
+  if (isUserInactive(user) || isDisabledTraineeRecord(user)) return false;
+  if (isDojoTrainee(user) && user.isDepartmentAssigned !== true) return false;
+
+  const desig = String(user.designation || "").trim();
+  if (!desig) return false;
+  return !isExcludedEmployeeDesignation(desig);
+};
+
 export const TRAINING_DAY_OPTIONS = ["Day 1", "Day 2", "Day 3"];
 export const TRAINING_STAGE_OPTIONS = ["Day 1", "Day 2", "Day 3", "Completed"];
 export const TRAINING_STATUS_OPTIONS = ["In Progress", "Completed"];
 
-const getOffsetIsoDate = (offsetDays = 0) => {
-  const now = new Date();
-  const target = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + offsetDays
+export const isSeedTraineeEntry = (entry) => {
+  if (!entry || typeof entry !== "object") return false;
+  return Boolean(
+    entry.isMockSeed === true ||
+      entry.isSeeded === true ||
+      String(entry.id || "").startsWith("trainee_seed_")
   );
-  const yyyy = target.getFullYear();
-  const mm = String(target.getMonth() + 1).padStart(2, "0");
-  const dd = String(target.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
 };
 
-/**
- * Generates 6 realistic under-training Dojo trainee records spanning Day 1, Day 2, and Day 3
- * relative to today's date, aligned with Level 0, paper lock, practical evaluation, and promotion rules.
- */
-export const createSeedTrainees = () => {
-  const d0 = getOffsetIsoDate(0);
-  const d1 = getOffsetIsoDate(-1);
-  const d2 = getOffsetIsoDate(-2);
-
-  return [
-    {
-      id: "trainee_seed_10421",
-      traineeKey: "pay_trn-10421",
-      traineeId: "TRN-10421",
-      sno: 1,
-      payCode: "TRN-10421",
-      cardNo: "",
-      empName: "Aarav Sharma",
-      name: "Aarav Sharma",
-      fatherName: "Rajesh Sharma",
-      dob: "2001-04-12",
-      joiningDate: d0,
-      dateOfJoining: d0,
-      leavingDate: "",
-      companyName: "NTF INDIA PVT LTD",
-      department: null,
-      departmentId: null,
-      subDepartment: "",
-      line: "",
-      machine: "",
-      shift: "Shift A",
-      plant: "",
-      plantId: null,
-      plantLocation: "",
-      grade: "T1",
-      designation: "Trainee",
-      category: "WORKER",
-      gender: "Male",
-      bloodGroup: "O+",
-      maritalStatus: "Single",
-      email: "aarav.sharma@ntfindia.com",
-      number: "9811204501",
-      isDojo: "Yes",
-      firstOfDate: d0,
-      skillLevel: "Level 0",
-      salary: "14500",
-      status: "Active",
-      active: true,
-      trainingDay: "Day 1",
-      trainingStatus: "In Progress",
-      isPaperUnlocked: false,
-      isPracticalSubmitted: false,
-      isDepartmentAssigned: false,
-      isMockSeed: true,
-    },
-    {
-      id: "trainee_seed_10422",
-      traineeKey: "pay_trn-10422",
-      traineeId: "TRN-10422",
-      sno: 2,
-      payCode: "TRN-10422",
-      cardNo: "",
-      empName: "Priya Verma",
-      name: "Priya Verma",
-      fatherName: "Suresh Verma",
-      dob: "2002-07-19",
-      joiningDate: d0,
-      dateOfJoining: d0,
-      leavingDate: "",
-      companyName: "NTF INDIA PVT LTD",
-      department: null,
-      departmentId: null,
-      subDepartment: "",
-      line: "",
-      machine: "",
-      shift: "Shift A",
-      plant: "",
-      plantId: null,
-      plantLocation: "",
-      grade: "T1",
-      designation: "Trainee",
-      category: "WORKER",
-      gender: "Female",
-      bloodGroup: "A+",
-      maritalStatus: "Single",
-      email: "priya.verma@ntfindia.com",
-      number: "9811204502",
-      isDojo: "Yes",
-      firstOfDate: d0,
-      skillLevel: "Level 0",
-      salary: "14500",
-      status: "Active",
-      active: true,
-      trainingDay: "Day 1",
-      trainingStatus: "In Progress",
-      isPaperUnlocked: false,
-      isPracticalSubmitted: false,
-      isDepartmentAssigned: false,
-      isMockSeed: true,
-    },
-    {
-      id: "trainee_seed_10423",
-      traineeKey: "pay_trn-10423",
-      traineeId: "TRN-10423",
-      sno: 3,
-      payCode: "TRN-10423",
-      cardNo: "",
-      empName: "Rohan Deshmukh",
-      name: "Rohan Deshmukh",
-      fatherName: "Anil Deshmukh",
-      dob: "2000-11-05",
-      joiningDate: d1,
-      dateOfJoining: d1,
-      leavingDate: "",
-      companyName: "NTF INDIA PVT LTD",
-      department: null,
-      departmentId: null,
-      subDepartment: "",
-      line: "",
-      machine: "",
-      shift: "Shift B",
-      plant: "",
-      plantId: null,
-      plantLocation: "",
-      grade: "T1",
-      designation: "Trainee",
-      category: "WORKER",
-      gender: "Male",
-      bloodGroup: "B+",
-      maritalStatus: "Single",
-      email: "rohan.deshmukh@ntfindia.com",
-      number: "9811204503",
-      isDojo: "Yes",
-      firstOfDate: d1,
-      skillLevel: "Level 0",
-      salary: "14800",
-      status: "Active",
-      active: true,
-      trainingDay: "Day 2",
-      trainingStatus: "In Progress",
-      isPaperUnlocked: false,
-      isPracticalSubmitted: false,
-      isDepartmentAssigned: false,
-      isMockSeed: true,
-    },
-    {
-      id: "trainee_seed_10424",
-      traineeKey: "pay_trn-10424",
-      traineeId: "TRN-10424",
-      sno: 4,
-      payCode: "TRN-10424",
-      cardNo: "",
-      empName: "Pooja Yadav",
-      name: "Pooja Yadav",
-      fatherName: "Rameshwar Yadav",
-      dob: "2002-03-11",
-      joiningDate: d1,
-      dateOfJoining: d1,
-      leavingDate: "",
-      companyName: "NTF INDIA PVT LTD",
-      department: null,
-      departmentId: null,
-      subDepartment: "",
-      line: "",
-      machine: "",
-      shift: "Shift A",
-      plant: "",
-      plantId: null,
-      plantLocation: "",
-      grade: "T1",
-      designation: "Trainee",
-      category: "WORKER",
-      gender: "Female",
-      bloodGroup: "O+",
-      maritalStatus: "Single",
-      email: "pooja.yadav@ntfindia.com",
-      number: "9811204504",
-      isDojo: "Yes",
-      firstOfDate: d1,
-      skillLevel: "Level 0",
-      salary: "14800",
-      status: "Active",
-      active: true,
-      trainingDay: "Day 2",
-      trainingStatus: "In Progress",
-      isPaperUnlocked: false,
-      isPracticalSubmitted: false,
-      isDepartmentAssigned: false,
-      isMockSeed: true,
-    },
-    {
-      id: "trainee_seed_10425",
-      traineeKey: "pay_trn-10425",
-      traineeId: "TRN-10425",
-      sno: 5,
-      payCode: "TRN-10425",
-      cardNo: "",
-      empName: "Neha Kulkarni",
-      name: "Neha Kulkarni",
-      fatherName: "Prakash Kulkarni",
-      dob: "2001-09-24",
-      joiningDate: d2,
-      dateOfJoining: d2,
-      leavingDate: "",
-      companyName: "NTF INDIA PVT LTD",
-      department: null,
-      departmentId: null,
-      subDepartment: "",
-      line: "",
-      machine: "",
-      shift: "Shift A",
-      plant: "",
-      plantId: null,
-      plantLocation: "",
-      grade: "T1",
-      designation: "Trainee",
-      category: "WORKER",
-      gender: "Female",
-      bloodGroup: "AB+",
-      maritalStatus: "Single",
-      email: "neha.kulkarni@ntfindia.com",
-      number: "9811204505",
-      isDojo: "Yes",
-      firstOfDate: d2,
-      skillLevel: "Level 0",
-      salary: "15000",
-      status: "Active",
-      active: true,
-      trainingDay: "Day 3",
-      trainingStatus: "In Progress",
-      isPaperUnlocked: false,
-      isPracticalSubmitted: false,
-      isDepartmentAssigned: false,
-      isMockSeed: true,
-    },
-    {
-      id: "trainee_seed_10426",
-      traineeKey: "pay_trn-10426",
-      traineeId: "TRN-10426",
-      sno: 6,
-      payCode: "TRN-10426",
-      cardNo: "",
-      empName: "Vikram Patel",
-      name: "Vikram Patel",
-      fatherName: "Mahesh Patel",
-      dob: "2000-02-18",
-      joiningDate: d2,
-      dateOfJoining: d2,
-      leavingDate: "",
-      companyName: "NTF INDIA PVT LTD",
-      department: null,
-      departmentId: null,
-      subDepartment: "",
-      line: "",
-      machine: "",
-      shift: "Shift B",
-      plant: "",
-      plantId: null,
-      plantLocation: "",
-      grade: "T1",
-      designation: "Trainee",
-      category: "WORKER",
-      gender: "Male",
-      bloodGroup: "O+",
-      maritalStatus: "Single",
-      email: "vikram.patel@ntfindia.com",
-      number: "9811204506",
-      isDojo: "Yes",
-      firstOfDate: d2,
-      skillLevel: "Level 0",
-      salary: "15000",
-      status: "Active",
-      active: true,
-      trainingDay: "Day 3",
-      trainingStatus: "In Progress",
-      isPaperUnlocked: false,
-      isPracticalSubmitted: false,
-      isDepartmentAssigned: false,
-      isMockSeed: true,
-    },
-  ];
-};
+export const createSeedTrainees = () => [];
 
 const PRIVILEGED_DESIGNATIONS = new Set([
   "supervisor",
@@ -578,26 +367,18 @@ export const getStoredTraineeMap = () => {
         ? { ...parsed }
         : {};
 
-    // Seed fresh aligned trainee records once (replacing any legacy v1 mock seeds)
-    const alreadySeeded = localStorage.getItem(TRAINEE_SEED_FLAG_KEY) === "1";
-
-    if (!alreadySeeded) {
-      Object.keys(map).forEach((key) => {
-        if (map[key]?.isMockSeed) {
-          delete map[key];
-        }
-      });
-      createSeedTrainees().forEach((seed) => {
-        if (!map[seed.traineeKey]) {
-          map[seed.traineeKey] = {
-            ...seed,
-            updatedAt: new Date().toISOString(),
-          };
-        }
-      });
+    // Strip any legacy mock/seed entries without touching user-created records
+    let stripped = false;
+    Object.keys(map).forEach((key) => {
+      if (isSeedTraineeEntry(map[key])) {
+        delete map[key];
+        stripped = true;
+      }
+    });
+    if (stripped) {
       localStorage.setItem(TRAINEE_STORAGE_KEY, JSON.stringify(map));
-      localStorage.setItem(TRAINEE_SEED_FLAG_KEY, "1");
     }
+    localStorage.removeItem(TRAINEE_SEED_FLAG_KEY);
 
     return map;
   } catch {
@@ -656,19 +437,18 @@ export const findStoredTraineeRecord = (user, { includeDisabled = false } = {}) 
 export const isEligibleTraineeForDisable = (record) => {
   if (!record || typeof record !== "object") return false;
   if (record.isDepartmentAssigned) return false;
-  const desig = String(record.designation || "").trim().toLowerCase();
-  return desig === "trainee";
+  return isDojoTrainee(record);
 };
 
 export const isDisabledTraineeRecord = (record) => {
   if (!record || typeof record !== "object") return false;
   if (record.isDepartmentAssigned) return false;
-  const desig = String(record.designation || "").trim().toLowerCase();
-  if (desig && desig !== "trainee") return false;
+  const desig = String(record.designation || "").trim();
+  if (desig && !isDojoTrainee(desig)) return false;
   return Boolean(
     record.isDisabled === true ||
-      record.deletedFromTrainees === true ||
-      String(record.status || "").trim().toLowerCase() === "disabled"
+    record.deletedFromTrainees === true ||
+    String(record.status || "").trim().toLowerCase() === "disabled"
   );
 };
 
@@ -693,7 +473,7 @@ export const disableTraineeRecord = (
   const disabledEntry = {
     ...(primaryKey && map[primaryKey] ? map[primaryKey] : {}),
     ...trainee,
-    designation: trainee.designation || "Trainee",
+    designation: trainee.designation || DOJO_TRAINEE_DESIGNATION,
     isDisabled: true,
     isActive: false,
     active: false,
@@ -783,8 +563,7 @@ export const doesBackendUserQualifyAsTrainee = (user) => {
   if (
     user.isTrainee === true ||
     user.is_trainee === true ||
-    desigStr === "trainee" ||
-    desigStr.includes("trainee")
+    isDojoTrainee(user)
   ) {
     return true;
   }
@@ -822,9 +601,12 @@ export const mergeBackendUsersWithTrainees = (
   const storedMap = getStoredTraineeMap();
   const resultByKey = new Map();
   const seenPayCodes = new Map();
+  const combinedSourceUsers = applyUserLocalOverrides(
+    Array.isArray(mappedBackendUsers) ? mappedBackendUsers : []
+  );
 
-  // 1. Process live backend users that match stored trainees or qualify as 3-day trainees
-  (Array.isArray(mappedBackendUsers) ? mappedBackendUsers : []).forEach((u) => {
+  // 1. Process live backend users + locally added Users Table entries
+  combinedSourceUsers.forEach((u) => {
     const uidKey = u.id != null ? `uid_${String(u.id).trim()}` : "";
     const payKey = u.payCode
       ? `pay_${String(u.payCode).trim().toLowerCase()}`
@@ -884,7 +666,7 @@ export const mergeBackendUsersWithTrainees = (
 
   // 2. Include stored trainees not yet pushed to /lms/users/ (or retained after assignment)
   Object.values(storedMap).forEach((entry) => {
-    if (!entry) return;
+    if (!entry || isSeedTraineeEntry(entry)) return;
     if (!includeDisabled && (entry.deletedFromTrainees || isDisabledTraineeRecord(entry))) {
       return;
     }
@@ -945,7 +727,7 @@ const isAttendanceRowAbsent = (row = {}) => {
 
 /**
  * Inspects Admin Portal Dashboard Attendance Table rows and automatically disables
- * any active Trainee (designation === "Trainee", !isDepartmentAssigned) marked Absent.
+ * any active DOJO Trainee (isDojoTrainee(t) && !isDepartmentAssigned) marked Absent.
  */
 export const syncAbsentTraineesFromAttendanceRows = (
   attendanceRows = [],

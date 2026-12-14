@@ -2,8 +2,6 @@ import { useState } from "react";
 import PrintOutlinedIcon from "@mui/icons-material/PrintOutlined";
 import logo from "../../../assets/images/NTF_logo_black.png";
 
-
-
 const questions = [
   {
     english: "The objectives of the training were met",
@@ -43,42 +41,75 @@ const questions = [
 
 
 
-const TrainingFeedback = () => {
-  
+const buildInitialDetails = (initialDetails = {}) => ({
+  participant: initialDetails.participant || "",
+  unit: initialDetails.unit || "",
+  department: initialDetails.department || "",
+  designation: initialDetails.designation || "",
+  staffId: initialDetails.staffId || "",
+  email: initialDetails.email || "",
+  trainingTitle: initialDetails.trainingTitle || "",
+  trainingDate: initialDetails.trainingDate || "",
+  faculty: initialDetails.faculty || "",
+  duration: initialDetails.duration || "",
+});
 
-  const [details, setDetails] = useState({
-    participant: "",
-    unit: "",
-    department: "",
-    designation: "",
-    staffId: "",
-    email: "",
-    trainingTitle: "",
-    trainingDate: "",
-    faculty: "",
-    duration: "",
-  });
-
-
-  const [answers, setAnswers] = useState(questions.map(() => ""));
-
-  
+const TrainingFeedback = ({
+  initialDetails,
+  initialAnswers,
+  readOnly = false,
+  onSubmit,
+  submitLabel = "Submit Feedback",
+  hidePrintButton = false,
+} = {}) => {
+  const [details, setDetails] = useState(() => buildInitialDetails(initialDetails));
+  const [answers, setAnswers] = useState(() =>
+    Array.isArray(initialAnswers) && initialAnswers.length === questions.length
+      ? [...initialAnswers]
+      : questions.map(() => "")
+  );
+  const [validationError, setValidationError] = useState("");
 
   const handleDetailChange = (field) => (event) => {
+    if (readOnly) return;
+    setValidationError("");
     setDetails({
       ...details,
       [field]: event.target.value,
     });
   };
 
- 
-
   const handleAnswerChange = (questionIndex, answer) => {
+    if (readOnly) return;
+    setValidationError("");
     const updatedAnswers = [...answers];
-
     updatedAnswers[questionIndex] = answer;
-
     setAnswers(updatedAnswers);
+  };
+
+  const handleFormSubmit = () => {
+    if (readOnly || typeof onSubmit !== "function") return;
+    if (!String(details.participant || "").trim()) {
+      setValidationError("Please enter the Name of the Participant/Employee.");
+      return;
+    }
+    if (!String(details.department || "").trim()) {
+      setValidationError("Please enter your Department.");
+      return;
+    }
+    if (!String(details.staffId || "").trim()) {
+      setValidationError("Please enter your Staff ID.");
+      return;
+    }
+    const unansweredIndex = answers.findIndex((a) => !String(a || "").trim());
+    if (unansweredIndex !== -1) {
+      setValidationError(
+        `Please rate Question ${unansweredIndex + 1} before submitting.`
+      );
+      return;
+    }
+    setValidationError("");
+    onSubmit({ details, answers });
   };
 
 
@@ -100,16 +131,18 @@ const TrainingFeedback = () => {
     <>
 
 
-      <div className="mb-4 flex justify-end print:hidden">
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="flex cursor-pointer items-center gap-2 bg-[#0f172a] px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-black"
-        >
-          <PrintOutlinedIcon sx={{ fontSize: 18 }} />
-          Print
-        </button>
-      </div>
+      {!hidePrintButton && (
+        <div className="mb-4 flex justify-end print:hidden">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="flex cursor-pointer items-center gap-2 bg-[#0f172a] px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-black"
+          >
+            <PrintOutlinedIcon sx={{ fontSize: 18 }} />
+            Print
+          </button>
+        </div>
+      )}
 
       {/* ======================================================
           MAIN FORM
@@ -188,6 +221,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.participant}
                 onChange={handleDetailChange("participant")}
                 className="
@@ -222,6 +256,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.unit}
                 onChange={handleDetailChange("unit")}
                 className="
@@ -256,6 +291,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.department}
                 onChange={handleDetailChange("department")}
                 className="
@@ -290,6 +326,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.designation}
                 onChange={handleDetailChange("designation")}
                 className="
@@ -324,6 +361,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.staffId}
                 onChange={handleDetailChange("staffId")}
                 className="
@@ -358,6 +396,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.email}
                 onChange={handleDetailChange("email")}
                 className="
@@ -392,6 +431,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.trainingTitle}
                 onChange={handleDetailChange("trainingTitle")}
                 className="
@@ -426,6 +466,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.trainingDate}
                 onChange={handleDetailChange("trainingDate")}
                 className="
@@ -463,6 +504,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.faculty}
                 onChange={handleDetailChange("faculty")}
                 className="
@@ -494,6 +536,7 @@ const TrainingFeedback = () => {
 
               <input
                 type="text"
+                readOnly={readOnly}
                 value={details.duration}
                 onChange={handleDetailChange("duration")}
                 className="
@@ -776,6 +819,23 @@ const TrainingFeedback = () => {
           </div>
         </div>
       </div>
+
+      {!readOnly && typeof onSubmit === "function" && (
+        <div className="mt-4 flex flex-col items-end gap-2 print:hidden">
+          {validationError && (
+            <p className="text-xs font-semibold text-rose-600">
+              {validationError}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={handleFormSubmit}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#0b295c] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#09204a]"
+          >
+            {submitLabel}
+          </button>
+        </div>
+      )}
 
       {/* ======================================================
           PRINT CSS

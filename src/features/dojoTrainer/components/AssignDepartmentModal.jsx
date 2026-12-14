@@ -12,6 +12,7 @@ import { formatDate } from "@/features/lms/utils/operatorUtils.js";
 import {
   generateEmployeeCodesFromTrainee,
   getTraineeRecordKey,
+  isDojoTrainee,
   resolveTraineeId,
   upsertStoredTraineeRecord,
 } from "@/features/lms/utils/traineeUtils.js";
@@ -383,7 +384,7 @@ export default function AssignDepartmentModal({
         existingUsers.forEach((u) => {
           const d = String(u?.designation || "").trim();
           const lower = d.toLowerCase();
-          if (d && lower !== "trainee" && !seen.has(lower)) {
+          if (d && !isDojoTrainee(d) && !seen.has(lower)) {
             seen.add(lower);
             mergedDesigs.push(d);
           }
@@ -451,7 +452,7 @@ export default function AssignDepartmentModal({
 
     const rawDesig = String(trainee.designation || "").trim();
     const defaultDesignation =
-      rawDesig && !/trainee/i.test(rawDesig) ? rawDesig : "Operator";
+      rawDesig && !isDojoTrainee(rawDesig) ? rawDesig : "Operator";
 
     const rawSkill = String(trainee.skillLevel || "").trim();
     const resolvedSkillLevel =
@@ -575,9 +576,9 @@ export default function AssignDepartmentModal({
       setAssignModalError("Please select a valid Department for the chosen Plant.");
       return;
     }
-    if (!cleanDesignation || /^trainee$/i.test(cleanDesignation)) {
+    if (!cleanDesignation || isDojoTrainee(cleanDesignation)) {
       setAssignModalError(
-        "Please select a valid non-Trainee Designation / Role."
+        "Please select a valid non-DOJO Trainee Designation / Role."
       );
       return;
     }

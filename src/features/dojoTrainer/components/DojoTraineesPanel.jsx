@@ -370,9 +370,9 @@ export default function DojoTraineesPanel({
   const getRowKey = (trainee, idx = 0) =>
     String(
       trainee.traineeKey ||
-        resolveTraineeId(trainee) ||
-        trainee.id ||
-        `row_${idx}`
+      resolveTraineeId(trainee) ||
+      trainee.id ||
+      `row_${idx}`
     );
 
   const allFilteredSelected =
@@ -428,9 +428,8 @@ export default function DojoTraineesPanel({
       targetTrainees.length > 3 ? ` +${targetTrainees.length - 3} more` : "";
 
     const actionWord = unlocked ? "Unlocked" : "Locked";
-    const summaryText = `${actionWord} Day ${activeDay} Question Paper for ${targetTrainees.length} trainee${
-      targetTrainees.length === 1 ? "" : "s"
-    } (${namesPreview}${extraCount}).`;
+    const summaryText = `${actionWord} Day ${activeDay} Question Paper for ${targetTrainees.length} trainee${targetTrainees.length === 1 ? "" : "s"
+      } (${namesPreview}${extraCount}).`;
 
     setLastActionSummary(summaryText);
     if (onUnlockComplete) {
@@ -544,9 +543,6 @@ export default function DojoTraineesPanel({
               <span>3-Day DOJO Training</span>
             </span>
           </div>
-          <p className="text-xs text-sky-100/80 mt-0.5">
-            Daily question papers are locked by default for trainees. Select trainees per training day to unlock access on their portal.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -572,11 +568,11 @@ export default function DojoTraineesPanel({
           const tabCount =
             tab.day === 3
               ? listForTab.filter((t) =>
-                  Boolean(getTraineePracticalEvaluation(t, evaluationMap))
-                ).length
+                Boolean(getTraineePracticalEvaluation(t, evaluationMap))
+              ).length
               : listForTab.filter(
-                  (t) => getTraineeDayUnlockState(t, tab.day, unlockMap).unlocked
-                ).length;
+                (t) => getTraineeDayUnlockState(t, tab.day, unlockMap).unlocked
+              ).length;
 
           return (
             <button
@@ -584,30 +580,27 @@ export default function DojoTraineesPanel({
               type="button"
               onClick={() => handleSelectDayTab(tab.day)}
               aria-pressed={isActive}
-              className={`flex items-center justify-between gap-3 rounded-lg px-4 py-3 text-left transition cursor-pointer border ${
-                isActive
+              className={`flex items-center justify-between gap-3 rounded-lg px-4 py-3 text-left transition cursor-pointer border ${isActive
                   ? "bg-[#0b295c] text-white border-[#0b295c] shadow-xs"
                   : "bg-slate-50/70 hover:bg-slate-100/80 text-slate-700 border-slate-200/80"
-              }`}
+                }`}
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-bold">{tab.label}</span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      isActive
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${isActive
                         ? "bg-white/20 text-white"
                         : "bg-white text-slate-700 border border-slate-200"
-                    }`}
+                      }`}
                   >
                     {listForTab.length}{" "}
                     {listForTab.length === 1 ? "Trainee" : "Trainees"}
                   </span>
                 </div>
                 <p
-                  className={`text-[11px] mt-0.5 truncate ${
-                    isActive ? "text-sky-100/90" : "text-slate-500"
-                  }`}
+                  className={`text-[11px] mt-0.5 truncate ${isActive ? "text-sky-100/90" : "text-slate-500"
+                    }`}
                 >
                   {tab.subtitle}
                 </p>
@@ -615,11 +608,10 @@ export default function DojoTraineesPanel({
 
               <div className="shrink-0 text-right">
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    isActive
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${isActive
                       ? "bg-emerald-400/20 text-emerald-100 border border-emerald-300/30"
                       : "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  }`}
+                    }`}
                 >
                   {tab.day === 3 ? (
                     <ClipboardCheck className="w-2.5 h-2.5" />
@@ -912,15 +904,13 @@ export default function DojoTraineesPanel({
                       onClick={() => {
                         if (!isDay3) toggleSelectOne(trainee, idx);
                       }}
-                      className={`border-b border-slate-100 transition ${
-                        !isDay3 ? "cursor-pointer" : ""
-                      } ${
-                        !isDay3 && isChecked
+                      className={`border-b border-slate-100 transition ${!isDay3 ? "cursor-pointer" : ""
+                        } ${!isDay3 && isChecked
                           ? "bg-sky-50/70"
                           : idx % 2 === 1
                             ? "bg-slate-50/40 hover:bg-slate-50"
                             : "bg-white hover:bg-slate-50"
-                      }`}
+                        }`}
                     >
                       {!isDay3 && (
                         <td
@@ -974,12 +964,11 @@ export default function DojoTraineesPanel({
 
                       <td className="px-4 py-3 text-xs border-r border-slate-100 whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                            (trainee.trainingStatus === "Completed" ||
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${(trainee.trainingStatus === "Completed" ||
                               trainee.trainingStage === "Completed")
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                               : "border-slate-200 bg-slate-100 text-slate-700"
-                          }`}
+                            }`}
                         >
                           {trainee.skillLevel || "Level 0"}
                         </span>
@@ -992,9 +981,8 @@ export default function DojoTraineesPanel({
                       </td>
 
                       <td
-                        className={`px-4 py-3 text-center whitespace-nowrap ${
-                          isDay3 ? "border-r border-slate-100" : ""
-                        }`}
+                        className={`px-4 py-3 text-center whitespace-nowrap ${isDay3 ? "border-r border-slate-100" : ""
+                          }`}
                         onClick={(e) => e.stopPropagation()}
                       >
                         {isDay3 ? (
@@ -1021,11 +1009,10 @@ export default function DojoTraineesPanel({
                             <button
                               type="button"
                               onClick={() => setActiveEvaluationTrainee(trainee)}
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
-                                evalRecord
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${evalRecord
                                   ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300"
                                   : "border-sky-200 bg-sky-50 text-[#0284c7] hover:bg-sky-100"
-                              }`}
+                                }`}
                             >
                               {evalRecord ? "View" : "Fill Practical Evaluation"}
                             </button>
@@ -1046,11 +1033,10 @@ export default function DojoTraineesPanel({
                                   ? `Day ${activeDay} paper is unlocked — click to re-lock`
                                   : `Unlock Day ${activeDay} question paper for this trainee`
                               }
-                              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${
-                                isUnlocked
+                              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer ${isUnlocked
                                   ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                                   : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                              }`}
+                                }`}
                             >
                               {isUnlocked ? (
                                 <>
@@ -1081,19 +1067,18 @@ export default function DojoTraineesPanel({
                               <select
                                 value={
                                   trainee.trainingStatus === "Completed" ||
-                                  trainee.trainingStage === "Completed"
+                                    trainee.trainingStage === "Completed"
                                     ? "Completed"
                                     : "In Progress"
                                 }
                                 onChange={(e) =>
                                   handleDay3StatusChange(trainee, e.target.value)
                                 }
-                                className={`h-8 rounded-lg border px-2.5 text-[11px] font-semibold outline-none transition cursor-pointer ${
-                                  trainee.trainingStatus === "Completed" ||
-                                  trainee.trainingStage === "Completed"
+                                className={`h-8 rounded-lg border px-2.5 text-[11px] font-semibold outline-none transition cursor-pointer ${trainee.trainingStatus === "Completed" ||
+                                    trainee.trainingStage === "Completed"
                                     ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                     : "border-amber-200 bg-amber-50 text-amber-800"
-                                }`}
+                                  }`}
                               >
                                 <option value="In Progress">Not Completed</option>
                                 <option value="Completed">Training Completed</option>
@@ -1101,15 +1086,15 @@ export default function DojoTraineesPanel({
 
                               {(trainee.trainingStatus === "Completed" ||
                                 trainee.trainingStage === "Completed") && (
-                                <button
-                                  type="button"
-                                  onClick={() => setAssignDeptTrainee(trainee)}
-                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-3 text-[11px] font-semibold text-white shadow-xs transition cursor-pointer"
-                                >
-                                  <Building2 className="w-3.5 h-3.5" />
-                                  <span>Assign Department</span>
-                                </button>
-                              )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setAssignDeptTrainee(trainee)}
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0b295c] hover:bg-[#082046] px-3 text-[11px] font-semibold text-white shadow-xs transition cursor-pointer"
+                                  >
+                                    <Building2 className="w-3.5 h-3.5" />
+                                    <span>Assign Department</span>
+                                  </button>
+                                )}
                             </div>
                           )}
                         </td>
@@ -1186,23 +1171,23 @@ export default function DojoTraineesPanel({
                       existingEval
                         ? null
                         : (payload) => {
-                            const nextMap = saveTraineePracticalEvaluation(
-                              activeEvaluationTrainee,
-                              payload,
-                              trainerName || "Dojo Trainer"
-                            );
-                            setEvaluationMap(nextMap);
-                            const traineeName =
-                              activeEvaluationTrainee.empName ||
-                              activeEvaluationTrainee.name ||
-                              resolveTraineeId(activeEvaluationTrainee);
-                            const evalMsg = `Day 3 Practical Evaluation submitted for ${traineeName}.`;
-                            setLastActionSummary(evalMsg);
-                            if (typeof showSuccess === "function") {
-                              showSuccess(evalMsg);
-                            }
-                            setActiveEvaluationTrainee(null);
+                          const nextMap = saveTraineePracticalEvaluation(
+                            activeEvaluationTrainee,
+                            payload,
+                            trainerName || "Dojo Trainer"
+                          );
+                          setEvaluationMap(nextMap);
+                          const traineeName =
+                            activeEvaluationTrainee.empName ||
+                            activeEvaluationTrainee.name ||
+                            resolveTraineeId(activeEvaluationTrainee);
+                          const evalMsg = `Day 3 Practical Evaluation submitted for ${traineeName}.`;
+                          setLastActionSummary(evalMsg);
+                          if (typeof showSuccess === "function") {
+                            showSuccess(evalMsg);
                           }
+                          setActiveEvaluationTrainee(null);
+                        }
                     }
                   />
                 );

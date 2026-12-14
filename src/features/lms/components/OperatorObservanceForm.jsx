@@ -238,7 +238,22 @@ function ocsGetRows(ws, defaultRows) {
   });
 }
 
-function OCSHeader({ ws, sheet }) {
+function OCSHeader({
+  ws,
+  sheet,
+  category,
+  onToggleCategory,
+  judgement,
+  onToggleJudgement,
+  answers,
+  onSelectAnswer,
+  details,
+  onDetailChange,
+  dayDates,
+  onDayDateChange,
+  activeSheetDay = null,
+  readOnly = false,
+}) {
   const excelTitle = ocsText(ws, 1, 1);
 
   const sheetLabel = sheet.replace("-", "");
@@ -264,40 +279,26 @@ function OCSHeader({ ws, sheet }) {
   ];
 
   const detailRows = [
-    { label: "Name of Operator:" },
-    { label: "Name of Observer:" },
-    { label: "Process Name:" },
-    { label: "Name of Trainer:" },
-    { label: "Date:" },
+    { label: "Name of Operator:", key: "operatorName" },
+    { label: "Name of Observer:", key: "observerName" },
+    { label: "Process Name:", key: "processName" },
+    { label: "Name of Trainer:", key: "trainerName" },
+    { label: "Date:", key: "date" },
   ];
 
-  const [category, setCategory] = useState("");
-
-  const [judgement, setJudgement] = useState({
-    ok: false,
-    notOk: false,
-    reEducation: false,
-    notRequired: false,
-  });
-
-  const [answers, setAnswers] = useState({});
-
   function toggleCategory(item) {
-    setCategory((prev) => (prev === item ? "" : item));
+    if (readOnly) return;
+    onToggleCategory?.(item);
   }
 
   function toggleJudgement(key) {
-    setJudgement((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
+    if (readOnly) return;
+    onToggleJudgement?.(key);
   }
 
   function selectAnswer(index, value) {
-    setAnswers((prev) => ({
-      ...prev,
-      [index]: prev[index] === value ? "" : value,
-    }));
+    if (readOnly) return;
+    onSelectAnswer?.(index, value);
   }
 
   return (
@@ -360,11 +361,12 @@ function OCSHeader({ ws, sheet }) {
               {item.label}
             </span>
 
-            <span
-              className="flex-1 h-[12px] ml-[8px] mr-[6px] border-b border-[#111111] outline-none"
-              contentEditable
-              suppressContentEditableWarning
-              spellCheck={false}
+            <input
+              type="text"
+              value={details?.[item.key] || ""}
+              readOnly={readOnly}
+              onChange={(e) => onDetailChange?.(item.key, e.target.value)}
+              className="flex-1 min-w-0 h-[16px] ml-[8px] mr-[6px] border-0 border-b border-[#111111] bg-transparent text-[10px] outline-none"
             />
           </div>
         ))}
@@ -602,26 +604,47 @@ function OCSHeader({ ws, sheet }) {
           DAY NAMES
       ===================================================== */}
       <div className={`absolute left-[565px] top-[139px] w-[1301px] h-[24px] box-border grid ${getOcsGridCols(sheet)} bg-white`}>
-        {Array.from({ length: OCS_DAYS }).map((_, dayIndex) => (
-          <div
-            className="col-span-10 h-[24px] flex items-center justify-center gap-[4px] px-[4px] border-r-2 border-[#111111] last:border-r-0 text-[9px] font-bold leading-[24px] whitespace-nowrap overflow-hidden box-border"
-            key={dayIndex}
-          >
-            <span>Day {dayIndex + 1}- Date-</span>
-            <span
-              className="w-[34px] min-w-[10px] max-w-[34px] h-[14px] outline-none border-b border-[#111111] font-normal leading-[13px] cursor-text"
-              contentEditable
-              suppressContentEditableWarning
-              spellCheck={false}
-            />
-          </div>
-        ))}
+        {Array.from({ length: OCS_DAYS }).map((_, dayIndex) => {
+          const dayNum = dayIndex + 1;
+          const isLockedCol =
+            readOnly || (activeSheetDay != null && dayNum !== Number(activeSheetDay));
+          const isActiveCol =
+            !readOnly && activeSheetDay != null && dayNum === Number(activeSheetDay);
+          return (
+            <div
+              className={`col-span-10 h-[24px] flex items-center justify-center gap-[4px] px-[4px] border-r-2 border-[#111111] last:border-r-0 text-[9px] font-bold leading-[24px] whitespace-nowrap overflow-hidden box-border ${
+                isActiveCol
+                  ? "bg-sky-50 text-[#0b295c]"
+                  : isLockedCol && activeSheetDay != null
+                    ? "bg-slate-100 text-slate-400"
+                    : "bg-white"
+              }`}
+              key={dayIndex}
+            >
+              <span>
+                Day {dayNum}
+                {isLockedCol && activeSheetDay != null ? " (Locked)" : ""}- Date-
+              </span>
+              <input
+                type="text"
+                value={dayDates?.[dayNum] ?? dayDates?.[String(dayNum)] ?? ""}
+                readOnly={isLockedCol}
+                disabled={isLockedCol}
+                onChange={(e) => onDayDateChange?.(dayNum, e.target.value)}
+                className={`w-[54px] min-w-[20px] max-w-[54px] h-[14px] border-0 border-b border-[#111111] bg-transparent font-normal text-[9px] leading-[13px] outline-none ${
+                  isLockedCol ? "cursor-not-allowed text-slate-500" : "cursor-text"
+                }`}
+                aria-label={`Day ${dayNum} Date`}
+              />
+            </div>
+          );
+        })}
       </div>
     </section>
   );
 }
 
-function OCSTableHeader({ sheet }) {
+function OCSTableHeader({ sheet, activeSheetDay = null, readOnly = false }) {
   return (
     <div className="w-[1866px] h-[30px] flex border-t border-[#111111] border-b-2 border-b-[#111111] bg-white box-border">
       <div className="w-[565px] h-[30px] shrink-0 grid grid-cols-[61px_392px_52px_60px] box-border">
@@ -635,11 +658,22 @@ function OCSTableHeader({ sheet }) {
         {Array.from({ length: OCS_DAYS * OCS_CYCLES }).map((_, cycleIndexOverall) => {
           const cycleIndex = cycleIndexOverall % OCS_CYCLES;
           const dayIndex = Math.floor(cycleIndexOverall / OCS_CYCLES);
+          const dayNum = dayIndex + 1;
+          const isLockedCol =
+            readOnly || (activeSheetDay != null && dayNum !== Number(activeSheetDay));
+          const isActiveCol =
+            !readOnly && activeSheetDay != null && dayNum === Number(activeSheetDay);
           const isDayEnd = cycleIndex === OCS_CYCLES - 1;
           const isLastCycleOverall = isDayEnd && dayIndex === OCS_DAYS - 1;
           return (
             <div
-              className={`w-full h-[30px] flex items-center justify-center border-b border-[#111111] text-[9px] font-bold leading-[30px] min-w-0 box-border ${isLastCycleOverall
+              className={`w-full h-[30px] flex items-center justify-center border-b border-[#111111] text-[9px] font-bold leading-[30px] min-w-0 box-border ${
+                isActiveCol
+                  ? "bg-sky-50 text-[#0b295c]"
+                  : isLockedCol && activeSheetDay != null
+                    ? "bg-slate-100 text-slate-400"
+                    : ""
+              } ${isLastCycleOverall
                 ? "border-r-0"
                 : isDayEnd
                   ? "border-r-2 border-r-[#111111]"
@@ -710,7 +744,14 @@ function OCSCycleMerges({ config }) {
   );
 }
 
-function OCSTableBody({ ws, sheet }) {
+function OCSTableBody({
+  ws,
+  sheet,
+  gridCells,
+  onGridCellChange,
+  activeSheetDay = null,
+  readOnly = false,
+}) {
   const config = getOcsConfig(sheet);
 
   const rows = useMemo(
@@ -864,21 +905,29 @@ function OCSTableBody({ ws, sheet }) {
                 }}
                 key={row.excelRow}
               >
-                {Array.from({ length: OCS_DAYS }).map((_, dayIndex) => (
-                  <div
-                    key={dayIndex}
-                    contentEditable
-                    suppressContentEditableWarning
-                    spellCheck={false}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                      }
-                    }}
-                    className={`col-span-10 w-full h-full min-w-0 flex items-center justify-start px-[6px] py-[2px] border-b border-[#111111] bg-white text-[10px] text-left text-[#111111] whitespace-nowrap overflow-hidden text-ellipsis focus:overflow-x-auto outline-none cursor-text box-border ${dayIndex === OCS_DAYS - 1 ? "border-r-0" : "border-r-2 border-r-[#111111]"}`}
-                    aria-label={`Day ${dayIndex + 1}`}
-                  />
-                ))}
+                {Array.from({ length: OCS_DAYS }).map((_, dayIndex) => {
+                  const dayNum = dayIndex + 1;
+                  const cellKey = `plain_${rowIndex}_day${dayNum}`;
+                  const isLockedCol =
+                    readOnly ||
+                    (activeSheetDay != null && dayNum !== Number(activeSheetDay));
+                  return (
+                    <input
+                      key={dayIndex}
+                      type="text"
+                      value={gridCells?.[cellKey] || ""}
+                      readOnly={isLockedCol}
+                      disabled={isLockedCol}
+                      onChange={(e) => onGridCellChange?.(cellKey, e.target.value)}
+                      className={`col-span-10 w-full h-full min-w-0 flex items-center justify-start px-[6px] py-[2px] border-0 border-b border-[#111111] text-[10px] text-left whitespace-nowrap overflow-hidden outline-none box-border ${
+                        isLockedCol
+                          ? "bg-slate-100/80 text-slate-500 cursor-not-allowed"
+                          : "bg-white text-[#111111] cursor-text"
+                      } ${dayIndex === OCS_DAYS - 1 ? "border-r-0" : "border-r-2 border-r-[#111111]"}`}
+                      aria-label={`Day ${dayNum}`}
+                    />
+                  );
+                })}
               </div>
             );
           }
@@ -899,18 +948,28 @@ function OCSTableBody({ ws, sheet }) {
                 const dayNumber = Math.floor(columnIndex / OCS_CYCLES) + 1;
                 const isDayEnd = cycleNumber === OCS_CYCLES;
                 const isLastCellInRow = columnIndex === OCS_OBS_COLS - 1;
+                const isLockedCol =
+                  readOnly ||
+                  (activeSheetDay != null && dayNumber !== Number(activeSheetDay));
 
                 const borderRightClass = isDayEnd
                   ? (isLastCellInRow ? "border-r-0" : "border-r-2 border-r-[#111111]")
                   : (isLastCellInRow ? "border-r-0" : "border-r border-[#111111]");
 
+                const cellKey = `${rowIndex}_${columnIndex}`;
                 return (
-                  <div
+                  <input
                     key={columnIndex}
-                    contentEditable
-                    suppressContentEditableWarning
-                    spellCheck={false}
-                    className={`w-full h-full min-w-0 m-0 p-0 flex items-center justify-center border-0 border-b border-[#111111] bg-white text-[#111111] text-[10px] text-center overflow-hidden outline-none cursor-text ${borderRightClass}`}
+                    type="text"
+                    value={gridCells?.[cellKey] || ""}
+                    readOnly={isLockedCol}
+                    disabled={isLockedCol}
+                    onChange={(e) => onGridCellChange?.(cellKey, e.target.value)}
+                    className={`w-full h-full min-w-0 m-0 p-0 flex items-center justify-center border-0 border-b border-[#111111] text-[10px] text-center overflow-hidden outline-none ${
+                      isLockedCol
+                        ? "bg-slate-100/80 text-slate-500 cursor-not-allowed"
+                        : "bg-white text-[#111111] cursor-text"
+                    } ${borderRightClass}`}
                     aria-label={`Day ${dayNumber}, Cycle ${cycleNumber}`}
                   />
                 );
@@ -924,7 +983,7 @@ function OCSTableBody({ ws, sheet }) {
   );
 }
 
-function OCSActionTable() {
+function OCSActionTable({ actionRows, onActionRowChange, readOnly = false }) {
   return (
     <div className="block w-[1866px] min-w-[1866px] max-w-[1866px] m-0 p-0 bg-white border-t border-l border-[#111111] font-sans box-border">
       {/* Header row */}
@@ -936,42 +995,49 @@ function OCSActionTable() {
       </div>
 
       {/* Editable body rows */}
-      {Array.from({ length: 6 }).map((_, rowIndex) => (
-        <div
-          className="grid grid-cols-[61px_120px_392px_1293px] w-[1866px] min-w-[1866px] max-w-[1866px] h-[18px] m-0 p-0 box-border"
-          key={rowIndex}
-        >
+      {Array.from({ length: 6 }).map((_, rowIndex) => {
+        const rowObj = actionRows?.[rowIndex] || {};
+        return (
           <div
-            className="h-[18px] flex items-center justify-center m-0 p-[1px_2px] border-r border-b border-[#111111] bg-white font-sans text-[10px] text-center overflow-hidden outline-none box-border"
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck={false}
-          />
-          <div
-            className="h-[18px] flex items-center justify-center m-0 p-[1px_2px] border-r border-b border-[#111111] bg-white font-sans text-[10px] text-center overflow-hidden outline-none box-border"
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck={false}
-          />
-          <div
-            className="h-[18px] flex items-center justify-start m-0 p-[1px_2px] border-r border-b border-[#111111] bg-white font-sans text-[10px] text-left whitespace-nowrap overflow-hidden outline-none box-border"
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck={false}
-          />
-          <div
-            className="h-[18px] flex items-center justify-start m-0 p-[1px_2px] border-r border-b border-[#111111] bg-white font-sans text-[10px] text-left whitespace-nowrap overflow-hidden outline-none box-border"
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck={false}
-          />
-        </div>
-      ))}
+            className="grid grid-cols-[61px_120px_392px_1293px] w-[1866px] min-w-[1866px] max-w-[1866px] h-[18px] m-0 p-0 box-border"
+            key={rowIndex}
+          >
+            <input
+              type="text"
+              value={rowObj.srNo || ""}
+              readOnly={readOnly}
+              onChange={(e) => onActionRowChange?.(rowIndex, "srNo", e.target.value)}
+              className="h-[18px] m-0 p-[1px_2px] border-0 border-r border-b border-[#111111] bg-white font-sans text-[10px] text-center overflow-hidden outline-none box-border"
+            />
+            <input
+              type="text"
+              value={rowObj.date || ""}
+              readOnly={readOnly}
+              onChange={(e) => onActionRowChange?.(rowIndex, "date", e.target.value)}
+              className="h-[18px] m-0 p-[1px_2px] border-0 border-r border-b border-[#111111] bg-white font-sans text-[10px] text-center overflow-hidden outline-none box-border"
+            />
+            <input
+              type="text"
+              value={rowObj.observationPoint || ""}
+              readOnly={readOnly}
+              onChange={(e) => onActionRowChange?.(rowIndex, "observationPoint", e.target.value)}
+              className="h-[18px] m-0 p-[1px_2px] border-0 border-r border-b border-[#111111] bg-white font-sans text-[10px] text-left overflow-hidden outline-none box-border"
+            />
+            <input
+              type="text"
+              value={rowObj.actionTaken || ""}
+              readOnly={readOnly}
+              onChange={(e) => onActionRowChange?.(rowIndex, "actionTaken", e.target.value)}
+              className="h-[18px] m-0 p-[1px_2px] border-0 border-r border-b border-[#111111] bg-white font-sans text-[10px] text-left overflow-hidden outline-none box-border"
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function OCSBottomTable() {
+function OCSBottomTable({ approvals, onApprovalChange, readOnly = false }) {
   return (
     <div className="block w-[1866px] min-w-[1866px] max-w-[1866px] m-0 p-0 bg-white font-sans box-border select-none">
       {/* ROW 1: Heading row above Next Level & Remarks */}
@@ -1151,22 +1217,24 @@ function OCSBottomTable() {
         {/* Prepared by - 157px */}
         <div className="w-[157px] shrink-0 h-[14px] flex items-center px-[3px] border-r border-[#111111] text-[8px] leading-[14px] whitespace-nowrap overflow-hidden box-border">
           <span className="shrink-0">Prepared by:</span>
-          <span
-            className="flex-1 min-w-[20px] h-[11px] ml-[3px] border-b border-[#111111] outline-none"
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck={false}
+          <input
+            type="text"
+            value={approvals?.preparedBy || ""}
+            readOnly={readOnly}
+            onChange={(e) => onApprovalChange?.("preparedBy", e.target.value)}
+            className="flex-1 min-w-[20px] h-[12px] ml-[3px] border-0 border-b border-[#111111] bg-transparent text-[8px] outline-none"
           />
         </div>
 
         {/* Checked by - 200px */}
         <div className="w-[200px] shrink-0 h-[14px] flex items-center px-[3px] border-r border-[#111111] text-[8px] leading-[14px] whitespace-nowrap overflow-hidden box-border">
           <span className="shrink-0">Checked by:</span>
-          <span
-            className="flex-1 min-w-[20px] h-[11px] ml-[3px] border-b border-[#111111] outline-none"
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck={false}
+          <input
+            type="text"
+            value={approvals?.checkedBy || ""}
+            readOnly={readOnly}
+            onChange={(e) => onApprovalChange?.("checkedBy", e.target.value)}
+            className="flex-1 min-w-[20px] h-[12px] ml-[3px] border-0 border-b border-[#111111] bg-transparent text-[8px] outline-none"
           />
         </div>
 
@@ -1176,11 +1244,12 @@ function OCSBottomTable() {
         {/* Approved by - 259px (ends at 679px) */}
         <div className="w-[259px] shrink-0 h-[14px] flex items-center px-[3px] border-r border-[#111111] text-[8px] leading-[14px] whitespace-nowrap overflow-hidden box-border">
           <span className="shrink-0">Approved by:</span>
-          <span
-            className="flex-1 min-w-[20px] h-[11px] ml-[3px] border-b border-[#111111] outline-none"
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck={false}
+          <input
+            type="text"
+            value={approvals?.approvedBy || ""}
+            readOnly={readOnly}
+            onChange={(e) => onApprovalChange?.("approvedBy", e.target.value)}
+            className="flex-1 min-w-[20px] h-[12px] ml-[3px] border-0 border-b border-[#111111] bg-transparent text-[8px] outline-none"
           />
         </div>
 
@@ -1209,9 +1278,55 @@ function OCSBottomTable() {
   );
 }
 
-export default function OperatorObservanceForm() {
+export default function OperatorObservanceForm({
+  lockedSheet = null,
+  activeSheetDay = null,
+  initialData = null,
+  readOnly = false,
+  onSubmitSheet = null,
+  onBack = null,
+  headerBanner = null,
+} = {}) {
   const [workbook, setWorkbook] = useState(null);
-  const [activeSheet, setActiveSheet] = useState("L-4");
+  const [activeSheet, setActiveSheet] = useState(lockedSheet || "L-4");
+
+  const [category, setCategory] = useState(() => initialData?.category || "");
+  const [judgement, setJudgement] = useState(() => ({
+    ok: false,
+    notOk: false,
+    reEducation: false,
+    notRequired: false,
+    ...(initialData?.judgement || {}),
+  }));
+  const [answers, setAnswers] = useState(() => initialData?.answers || {});
+  const [details, setDetails] = useState(() => ({
+    operatorName: "",
+    observerName: "",
+    processName: "",
+    trainerName: "",
+    date: "",
+    ...(initialData?.details || {}),
+  }));
+  const [dayDates, setDayDates] = useState(() => ({
+    ...(initialData?.dayDates || {}),
+  }));
+  const [gridCells, setGridCells] = useState(() => initialData?.gridCells || {});
+  const [actionRows, setActionRows] = useState(() =>
+    Array.isArray(initialData?.actionRows)
+      ? initialData.actionRows
+      : Array.from({ length: 6 }, () => ({
+          srNo: "",
+          date: "",
+          observationPoint: "",
+          actionTaken: "",
+        }))
+  );
+  const [approvals, setApprovals] = useState(() => ({
+    preparedBy: "",
+    checkedBy: "",
+    approvedBy: "",
+    ...(initialData?.approvals || {}),
+  }));
 
   useEffect(() => {
     fetch("/checksheet.xlsx")
@@ -1233,25 +1348,116 @@ export default function OperatorObservanceForm() {
       });
   }, []);
 
-  const currentSheet = workbook?.Sheets[activeSheet];
+  const effectiveSheet = lockedSheet || activeSheet;
+  const currentSheet = workbook?.Sheets[effectiveSheet];
+
+  const getCellDayNumber = (cellKey) => {
+    const str = String(cellKey || "");
+    const dayMatch = str.match(/_day([1-7])$/);
+    if (dayMatch) return Number(dayMatch[1]);
+    const gridMatch = str.match(/^\d+_(\d+)$/);
+    if (gridMatch) return Math.floor(Number(gridMatch[1]) / OCS_CYCLES) + 1;
+    return null;
+  };
+
+  const handleDayDateChange = (dayNum, val) => {
+    if (readOnly) return;
+    if (activeSheetDay != null && Number(dayNum) !== Number(activeSheetDay)) return;
+    setDayDates((prev) => ({ ...prev, [dayNum]: val }));
+  };
+
+  const handleGridCellChange = (cellKey, val) => {
+    if (readOnly) return;
+    const cellDay = getCellDayNumber(cellKey);
+    if (
+      activeSheetDay != null &&
+      cellDay != null &&
+      Number(cellDay) !== Number(activeSheetDay)
+    ) {
+      return;
+    }
+    setGridCells((prev) => ({ ...prev, [cellKey]: val }));
+  };
+
+  const handleTriggerSubmit = () => {
+    if (readOnly || !onSubmitSheet) return;
+    let safeGridCells = { ...gridCells };
+    let safeDayDates = { ...dayDates };
+    if (activeSheetDay != null) {
+      const preservedGrid = { ...(initialData?.gridCells || {}) };
+      Object.entries(safeGridCells).forEach(([k, v]) => {
+        if (getCellDayNumber(k) === Number(activeSheetDay)) {
+          preservedGrid[k] = v;
+        }
+      });
+      safeGridCells = preservedGrid;
+
+      const preservedDates = { ...(initialData?.dayDates || {}) };
+      if (safeDayDates[activeSheetDay] !== undefined) {
+        preservedDates[activeSheetDay] = safeDayDates[activeSheetDay];
+      }
+      safeDayDates = preservedDates;
+    }
+    onSubmitSheet({
+      sheet: effectiveSheet,
+      category,
+      judgement,
+      answers,
+      details,
+      dayDates: safeDayDates,
+      gridCells: safeGridCells,
+      actionRows,
+      approvals,
+    });
+  };
 
   return (
-    <div className="w-full min-h-screen m-0 p-0 bg-white text-[#111111] font-sans box-border">
-      <div className="w-full h-[31px] flex items-end gap-[2px] pl-[10px] bg-[#f4f4f4] border-b border-[#999999] box-border">
-        {OCS_SHEETS.map((sheet) => (
-          <button
-            type="button"
-            key={sheet}
-            className={`h-[30px] min-w-[58px] m-0 px-[18px] border border-b-0 border-[#999999] text-[12px] leading-[29px] cursor-pointer font-sans box-border ${activeSheet === sheet
-              ? "bg-white font-bold"
-              : "bg-[#e9e9e9]"
-              }`}
-            onClick={() => setActiveSheet(sheet)}
-          >
-            {sheet}
-          </button>
-        ))}
-      </div>
+    <div className="w-full bg-white text-[#111111] font-sans box-border">
+      {(onBack || onSubmitSheet || headerBanner) && (
+        <div className="w-full px-4 py-3 bg-[#0b295c] text-white flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition cursor-pointer"
+              >
+                ← Back
+              </button>
+            )}
+            <div className="text-xs sm:text-sm font-semibold">
+              {headerBanner || `10 Cycle Operator Observance Sheet (${effectiveSheet})`}
+            </div>
+          </div>
+          {onSubmitSheet && !readOnly && (
+            <button
+              type="button"
+              onClick={handleTriggerSubmit}
+              className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-xs font-bold text-white shadow-xs transition cursor-pointer"
+            >
+              Submit L2 Sheet
+            </button>
+          )}
+        </div>
+      )}
+
+      {!lockedSheet && (
+        <div className="w-full h-[31px] flex items-end gap-[2px] pl-[10px] bg-[#f4f4f4] border-b border-[#999999] box-border">
+          {OCS_SHEETS.map((sheet) => (
+            <button
+              type="button"
+              key={sheet}
+              className={`h-[30px] min-w-[58px] m-0 px-[18px] border border-b-0 border-[#999999] text-[12px] leading-[29px] cursor-pointer font-sans box-border ${effectiveSheet === sheet
+                ? "bg-white font-bold"
+                : "bg-[#e9e9e9]"
+                }`}
+              onClick={() => setActiveSheet(sheet)}
+            >
+              {sheet}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="w-full overflow-x-auto overflow-y-hidden bg-white">
         <div
@@ -1260,11 +1466,62 @@ export default function OperatorObservanceForm() {
             width: OCS_SHEET_WIDTH,
           }}
         >
-          <OCSHeader ws={currentSheet} sheet={activeSheet} />
-          <OCSTableHeader sheet={activeSheet} />
-          <OCSTableBody ws={currentSheet} sheet={activeSheet} />
-          <OCSActionTable />
-          <OCSBottomTable />
+          <OCSHeader
+            ws={currentSheet}
+            sheet={effectiveSheet}
+            category={category}
+            onToggleCategory={(item) =>
+              setCategory((prev) => (prev === item ? "" : item))
+            }
+            judgement={judgement}
+            onToggleJudgement={(key) =>
+              setJudgement((prev) => ({ ...prev, [key]: !prev[key] }))
+            }
+            answers={answers}
+            onSelectAnswer={(index, value) =>
+              setAnswers((prev) => ({
+                ...prev,
+                [index]: prev[index] === value ? "" : value,
+              }))
+            }
+            details={details}
+            onDetailChange={(key, val) =>
+              setDetails((prev) => ({ ...prev, [key]: val }))
+            }
+            dayDates={dayDates}
+            onDayDateChange={handleDayDateChange}
+            activeSheetDay={activeSheetDay}
+            readOnly={readOnly}
+          />
+          <OCSTableHeader
+            sheet={effectiveSheet}
+            activeSheetDay={activeSheetDay}
+            readOnly={readOnly}
+          />
+          <OCSTableBody
+            ws={currentSheet}
+            sheet={effectiveSheet}
+            gridCells={gridCells}
+            onGridCellChange={handleGridCellChange}
+            activeSheetDay={activeSheetDay}
+            readOnly={readOnly}
+          />
+          <OCSActionTable
+            actionRows={actionRows}
+            onActionRowChange={(rowIndex, field, val) =>
+              setActionRows((prev) =>
+                prev.map((r, i) => (i === rowIndex ? { ...r, [field]: val } : r))
+              )
+            }
+            readOnly={readOnly}
+          />
+          <OCSBottomTable
+            approvals={approvals}
+            onApprovalChange={(key, val) =>
+              setApprovals((prev) => ({ ...prev, [key]: val }))
+            }
+            readOnly={readOnly}
+          />
         </div>
       </div>
     </div>

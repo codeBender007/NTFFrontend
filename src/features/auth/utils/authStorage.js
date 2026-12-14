@@ -1,3 +1,11 @@
+import {
+  DOJO_TRAINEE_DESIGNATION,
+  isDojoTrainee,
+  isExcludedEmployeeDesignation,
+  isHodUser,
+  isRegularEmployeeUser,
+} from "@/features/lms/utils/traineeUtils.js";
+
 const TOKEN_KEY = "token";
 const ACCESS_TOKEN_KEY = "access_token";
 const USER_KEY = "user";
@@ -5,6 +13,7 @@ const LOGGED_IN_KEY = "isLoggedIn";
 const EMPLOYEE_SESSION_KEY = "employee_session";
 const DOJO_TRAINER_SESSION_KEY = "dojo_trainer_session";
 const THREE_DAY_TRAINEE_SESSION_KEY = "three_day_trainee_session";
+const HOD_SESSION_KEY = "hod_session";
 
 const INVALID_TOKENS = new Set([
   "",
@@ -223,6 +232,7 @@ export const normalizeSessionUser = (...sources) => {
  */
 export const saveSession = (authData = {}) => {
   if (!authData || typeof authData !== "object") return;
+  clearAuthSession();
   const data = authData.data && typeof authData.data === "object" && !Array.isArray(authData.data)
     ? authData.data
     : authData;
@@ -359,7 +369,8 @@ export const isTokenExpired = (token = getToken()) => {
   if (
     localStorage.getItem(EMPLOYEE_SESSION_KEY) === "true" ||
     localStorage.getItem(DOJO_TRAINER_SESSION_KEY) === "true" ||
-    localStorage.getItem(THREE_DAY_TRAINEE_SESSION_KEY) === "true"
+    localStorage.getItem(THREE_DAY_TRAINEE_SESSION_KEY) === "true" ||
+    localStorage.getItem(HOD_SESSION_KEY) === "true"
   ) {
     return false;
   }
@@ -477,13 +488,60 @@ export const isAuthenticated = () => {
 /**
  * Check if the active session belongs to an Employee / Operator
  */
-export const isEmployee = (targetUser = null) => {
-  if (!targetUser && localStorage.getItem(EMPLOYEE_SESSION_KEY) === "true") {
-    return true;
-  }
+export const isHod = (targetUser = null) => {
   const user = targetUser || getUser();
   if (!user) return false;
-  if (isThreeDayTrainee(user)) return false;
+  if (user.isHod === true || isHodUser(user)) return true;
+  const role = extractRoleString(user.role).trim().toLowerCase();
+  const roleName = toCleanString(user.roleName || user.role_name).toLowerCase();
+  return role === "hod" || roleName === "hod";
+};
+
+export const saveHodSession = (hodData = {}) => {
+  clearAuthSession();
+  const user = normalizeSessionUser({
+    ...hodData,
+    designation: hodData.designation || "HOD",
+    role: "HOD",
+    isHod: true,
+  });
+
+  const sessionToken = `hod_hdr.${btoa(
+    unescape(
+      encodeURIComponent(
+        JSON.stringify({
+          id: user.id ?? null,
+          role: "HOD",
+          designation: user.designation || "HOD",
+          sub: user.email || user.empName || user.username || "hod",
+          empName: user.empName || user.name || "",
+          payCode: user.payCode || user.paycode || "",
+          departmentId: user.departmentId ?? null,
+          departmentName: user.departmentName || user.department || "",
+          exp: Math.floor(Date.now() / 1000) + 86400 * 30,
+        })
+      )
+    )
+  )}.hod_sig`;
+
+  localStorage.setItem(TOKEN_KEY, sessionToken);
+  localStorage.setItem(ACCESS_TOKEN_KEY, sessionToken);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  localStorage.setItem(LOGGED_IN_KEY, "true");
+  localStorage.setItem(HOD_SESSION_KEY, "true");
+};
+
+export const isEmployee = (targetUser = null) => {
+  const user = targetUser || getUser();
+  if (!user) return false;
+  if (isThreeDayTrainee(user) || isHod(user)) return false;
+  if (isDojoTrainee(user) && user.isDepartmentAssigned !== true) return false;
+
+  const desig = toCleanString(user.designation);
+  if (desig && isExcludedEmployeeDesignation(desig)) return false;
+
+  if (isRegularEmployeeUser(user)) return true;
+
   const role = extractRoleString(user.role).toUpperCase();
   const roleName = toCleanString(user.roleName || user.role_name).toUpperCase();
   if (
@@ -496,25 +554,14 @@ export const isEmployee = (targetUser = null) => {
     return true;
   }
 
-  const desig = toCleanString(user.designation).toLowerCase();
-  const privilegedOrTrainee = new Set([
-    "admin",
-    "super admin",
-    "superadmin",
-    "super_admin",
-    "administrator",
-    "supervisor",
-    "dojo trainer",
-    "dojo_trainer",
-    "trainee",
-  ]);
-  return Boolean(desig && !privilegedOrTrainee.has(desig));
+  return Boolean(!targetUser && localStorage.getItem(EMPLOYEE_SESSION_KEY) === "true");
 };
 
 /**
  * Persist live Operator session fetched from backend Users API
  */
 export const saveEmployeeSession = (employeeData = {}) => {
+  clearAuthSession();
   const user = normalizeSessionUser({
     ...employeeData,
     role: employeeData.role || "OPERATOR",
@@ -587,6 +634,7 @@ export const isDojoTrainer = (targetUser = null) => {
  * Persist live Dojo Trainer session fetched from backend Users API
  */
 export const saveDojoTrainerSession = (trainerData = {}) => {
+  clearAuthSession();
   const user = normalizeSessionUser({
     ...trainerData,
     designation: trainerData.designation || "Dojo Trainer",
@@ -626,15 +674,16 @@ export const saveDojoTrainerSession = (trainerData = {}) => {
  * Check if the active session belongs to a 3-Day Dojo Trainee
  */
 export const isThreeDayTrainee = (targetUser = null) => {
-  if (!targetUser && localStorage.getItem(THREE_DAY_TRAINEE_SESSION_KEY) === "true") {
-    return true;
-  }
   const user = targetUser || getUser();
   if (!user) return false;
   if (user.isDepartmentAssigned === true) return false;
+  if (isDojoTrainee(user)) return true;
+
   const designation = toCleanString(user.designation).toLowerCase();
-  if (designation === "trainee") return true;
-  if (user.isThreeDayTrainee === true) return true;
+  if (designation && !isDojoTrainee(designation)) {
+    return false;
+  }
+
   const role = extractRoleString(user.role).toLowerCase().replace(/[\s-]+/g, "_");
   const roleName = toCleanString(user.roleName || user.role_name)
     .toLowerCase()
@@ -652,9 +701,10 @@ export const isThreeDayTrainee = (targetUser = null) => {
  * Persist 3-Day Dojo Trainee session validated from Dojo Management records
  */
 export const saveThreeDayTraineeSession = (traineeData = {}) => {
+  clearAuthSession();
   const user = normalizeSessionUser({
     ...traineeData,
-    designation: traineeData.designation || "Trainee",
+    designation: traineeData.designation || DOJO_TRAINEE_DESIGNATION,
     role: "dojo_trainee",
     roleName: "dojo_trainee",
     trainingStatus: "Under 3 Days Training",
@@ -712,7 +762,11 @@ export const isSupervisor = (targetUser = null) => {
 /**
  * Clear all session data on logout or when the token becomes invalid
  */
-export const clearSession = () => {
+/**
+ * Clear all auth/session/role/trainee-session keys on logout or before a new login
+ * without touching persisted LMS data stores (users, departments, operators, plants, papers).
+ */
+export const clearAuthSession = () => {
   const keys = [
     TOKEN_KEY,
     ACCESS_TOKEN_KEY,
@@ -720,11 +774,18 @@ export const clearSession = () => {
     "jwt",
     "authToken",
     USER_KEY,
+    "authUser",
+    "currentUser",
     LOGGED_IN_KEY,
+    "isAuthenticated",
     EMPLOYEE_SESSION_KEY,
     DOJO_TRAINER_SESSION_KEY,
     THREE_DAY_TRAINEE_SESSION_KEY,
+    HOD_SESSION_KEY,
     "supervisor_session",
+    "role",
+    "userRole",
+    "designation",
   ];
 
   try {
@@ -736,3 +797,5 @@ export const clearSession = () => {
     // Ignore storage clearing exceptions
   }
 };
+
+export const clearSession = clearAuthSession;

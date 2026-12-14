@@ -23,8 +23,46 @@ const createInitialRows = (initialRows = null) => {
   return Array.from({ length: 10 }, () => ({ ...EMPTY_ROW }));
 };
 
-const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defaultRows = null } = {}) => {
-  const [rows, setRows] = useState(() => createInitialRows(defaultRows));
+const PAGE_SIZE_OPTIONS = [10, 20, 50];
+
+const TrainingSchedule = ({
+  onSave,
+  isSaving = false,
+  saveLabel = "Save",
+  defaultDetails = {},
+  defaultRows = null,
+  readOnlyHeader = false,
+  readOnlyParticipants = false,
+  hideAddRow = false,
+  enableParticipantPagination = false,
+  renderSignHodCell = null,
+  renderSignParticipantCell = null,
+} = {}) => {
+  const [rows, setRows] = useState(() =>
+    (readOnlyParticipants || enableParticipantPagination) &&
+    Array.isArray(defaultRows)
+      ? defaultRows
+      : createInitialRows(defaultRows)
+  );
+  const [participantPage, setParticipantPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  const totalRows = rows.length;
+  const totalParticipantPages = enableParticipantPagination
+    ? Math.max(1, Math.ceil(totalRows / pageSize))
+    : 1;
+  const safeParticipantPage = enableParticipantPagination
+    ? Math.min(participantPage, totalParticipantPages)
+    : 1;
+  const participantStartIndex = enableParticipantPagination
+    ? (safeParticipantPage - 1) * pageSize
+    : 0;
+  const participantEndIndex = enableParticipantPagination
+    ? Math.min(participantStartIndex + pageSize, totalRows)
+    : totalRows;
+  const visibleRows = enableParticipantPagination
+    ? rows.slice(participantStartIndex, participantEndIndex)
+    : rows;
 
   // Training information
   const [details, setDetails] = useState({
@@ -77,19 +115,21 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                 <span>Submitting...</span>
               </>
             ) : (
-              "Save"
+              saveLabel
             )}
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={addRow}
-          className="flex cursor-pointer items-center gap-2 border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
-        >
-          <AddOutlinedIcon sx={{ fontSize: 18 }} />
-          Add Participant
-        </button>
+        {!hideAddRow && (
+          <button
+            type="button"
+            onClick={addRow}
+            className="flex cursor-pointer items-center gap-2 border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
+          >
+            <AddOutlinedIcon sx={{ fontSize: 18 }} />
+            Add Participant
+          </button>
+        )}
 
         <button
           type="button"
@@ -150,6 +190,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
               <input
                 type="text"
                 value={details.title}
+                readOnly={readOnlyHeader}
                 onChange={handleDetailChange("title")}
                 className="ml-3 w-full min-w-0 border-0 border-b border-dotted border-black bg-transparent px-1 outline-none"
               />
@@ -165,6 +206,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                 <input
                   type="text"
                   value={details.trainer}
+                  readOnly={readOnlyHeader}
                   onChange={handleDetailChange("trainer")}
                   className="ml-3 w-full min-w-0 border-0 border-b border-dotted border-black bg-transparent px-1 outline-none"
                 />
@@ -178,6 +220,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                 <input
                   type="text"
                   value={details.internalExternal}
+                  readOnly={readOnlyHeader}
                   onChange={handleDetailChange("internalExternal")}
                   className="ml-2 w-full min-w-0 border-0 bg-transparent px-1 outline-none"
                 />
@@ -193,6 +236,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                 <input
                   type="text"
                   value={details.date}
+                  readOnly={readOnlyHeader}
                   onChange={handleDetailChange("date")}
                   className="ml-2 w-full min-w-0 border-0 border-b border-dotted border-black bg-transparent px-1 outline-none"
                 />
@@ -205,6 +249,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                 <input
                   type="text"
                   value={details.periodFrom}
+                  readOnly={readOnlyHeader}
                   onChange={handleDetailChange("periodFrom")}
                   className="w-full min-w-0 border-0 border-b border-dotted border-black bg-transparent px-1 outline-none"
                 />
@@ -214,6 +259,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                 <input
                   type="text"
                   value={details.periodTo}
+                  readOnly={readOnlyHeader}
                   onChange={handleDetailChange("periodTo")}
                   className="w-full min-w-0 border-0 border-b border-dotted border-black bg-transparent px-1 outline-none"
                 />
@@ -226,6 +272,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                 <input
                   type="text"
                   value={details.venue}
+                  readOnly={readOnlyHeader}
                   onChange={handleDetailChange("venue")}
                   className="ml-3 w-full min-w-0 border-0 border-b border-dotted border-black bg-transparent px-1 outline-none"
                 />
@@ -308,7 +355,9 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
 
               {/* TABLE BODY */}
               <tbody>
-                {rows.map((row, index) => (
+                {visibleRows.map((row, localIdx) => {
+                  const index = participantStartIndex + localIdx;
+                  return (
                   <tr key={index}>
                     {/* S.NO */}
                     <td className="h-[48px] border-r border-t border-black px-2 text-center text-sm">
@@ -320,6 +369,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                       <input
                         type="text"
                         value={row.participant}
+                        readOnly={readOnlyParticipants}
                         onChange={handleRowChange(index, "participant")}
                         className="w-full min-w-0 border-0 bg-transparent text-sm outline-none"
                       />
@@ -330,6 +380,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                       <input
                         type="text"
                         value={row.department}
+                        readOnly={readOnlyParticipants}
                         onChange={handleRowChange(index, "department")}
                         className="w-full min-w-0 border-0 bg-transparent text-sm outline-none"
                       />
@@ -340,6 +391,7 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
                       <input
                         type="text"
                         value={row.designation}
+                        readOnly={readOnlyParticipants}
                         onChange={handleRowChange(index, "designation")}
                         className="w-full min-w-0 border-0 bg-transparent text-sm outline-none"
                       />
@@ -347,28 +399,124 @@ const TrainingSchedule = ({ onSave, isSaving = false, defaultDetails = {}, defau
 
                     {/* SIGN HOD */}
                     <td className="border-r border-t border-black px-2">
-                      <input
-                        type="text"
-                        value={row.signHod}
-                        onChange={handleRowChange(index, "signHod")}
-                        className="w-full min-w-0 border-0 bg-transparent text-sm outline-none"
-                      />
+                      {renderSignHodCell ? (
+                        renderSignHodCell(row, index, handleRowChange)
+                      ) : (
+                        <input
+                          type="text"
+                          value={row.signHod}
+                          readOnly={readOnlyParticipants}
+                          onChange={handleRowChange(index, "signHod")}
+                          className="w-full min-w-0 border-0 bg-transparent text-sm outline-none"
+                        />
+                      )}
                     </td>
 
                     {/* SIGN PARTICIPANTS */}
                     <td className="border-t border-black px-2">
-                      <input
-                        type="text"
-                        value={row.signParticipants}
-                        onChange={handleRowChange(index, "signParticipants")}
-                        className="w-full min-w-0 border-0 bg-transparent text-sm outline-none"
-                      />
+                      {renderSignParticipantCell ? (
+                        renderSignParticipantCell(row, index, handleRowChange)
+                      ) : (
+                        <input
+                          type="text"
+                          value={row.signParticipants}
+                          onChange={handleRowChange(index, "signParticipants")}
+                          className="w-full min-w-0 border-0 bg-transparent text-sm outline-none"
+                        />
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
+
+          {enableParticipantPagination && totalRows > 0 && (
+            <div className="flex flex-col gap-3 border-t border-black bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between print:hidden">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                <span>
+                  Showing{" "}
+                  <strong className="font-semibold text-slate-800">
+                    {participantStartIndex + 1}
+                  </strong>
+                  –
+                  <strong className="font-semibold text-slate-800">
+                    {participantEndIndex}
+                  </strong>{" "}
+                  of{" "}
+                  <strong className="font-semibold text-slate-800">
+                    {totalRows}
+                  </strong>{" "}
+                  participants
+                </span>
+
+                <label className="inline-flex items-center gap-1.5">
+                  <span>Rows per page:</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setParticipantPage(1);
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-[#0b295c] cursor-pointer"
+                  >
+                    {PAGE_SIZE_OPTIONS.map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {totalParticipantPages > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safeParticipantPage <= 1}
+                    onClick={() =>
+                      setParticipantPage(Math.max(1, safeParticipantPage - 1))
+                    }
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+
+                  {Array.from(
+                    { length: totalParticipantPages },
+                    (_, i) => i + 1
+                  ).map((pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setParticipantPage(pageNum)}
+                      className={`h-7 min-w-7 rounded-lg px-2 text-xs font-semibold transition cursor-pointer ${
+                        safeParticipantPage === pageNum
+                          ? "bg-[#0b295c] text-white shadow-xs"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {pageNum}
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    disabled={safeParticipantPage >= totalParticipantPages}
+                    onClick={() =>
+                      setParticipantPage(
+                        Math.min(totalParticipantPages, safeParticipantPage + 1)
+                      )
+                    }
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

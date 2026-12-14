@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom'
-import { isAuthenticated, isEmployee, isSupervisor, isDojoTrainer, isThreeDayTrainee } from '@/features/auth/utils/authStorage.js'
+import { isAuthenticated, isEmployee, isSupervisor, isDojoTrainer, isThreeDayTrainee, isHod } from '@/features/auth/utils/authStorage.js'
 import RouteErrorBoundary from '@/components/RouteErrorBoundary.jsx'
 
 // Auth Pages (Eagerly loaded for instant login performance)
@@ -41,6 +41,8 @@ const SupervisorPage = lazy(() => import('@/features/supervisor/pages/Supervisor
 const EmployeeLayout = lazy(() => import('@/layouts/EmployeeLayout.jsx'))
 const PastQuestionPapers = lazy(() => import('@/features/employee/pages/PastQuestionPapers.jsx'))
 const UpcomingQuestionPapers = lazy(() => import('@/features/employee/pages/UpcomingQuestionPapers.jsx'))
+const EmployeeTrainingSchedulePage = lazy(() => import('@/features/employee/pages/EmployeeTrainingSchedulePage.jsx'))
+const EmployeeTrainingFeedbackPage = lazy(() => import('@/features/employee/pages/EmployeeTrainingFeedbackPage.jsx'))
 
 // Dojo Trainer Layout & Feature Pages
 const DojoTrainerLayout = lazy(() => import('@/layouts/DojoTrainerLayout.jsx'))
@@ -52,6 +54,10 @@ const DojoSubmittedPapersPage = lazy(() => import('@/features/dojoTrainer/pages/
 // 3-Day Training Portal (Dojo Trainee) Layout & Feature Pages
 const TraineeLayout = lazy(() => import('@/layouts/TraineeLayout.jsx'))
 const TraineeDashboard = lazy(() => import('@/features/trainee/pages/TraineeDashboard.jsx'))
+
+// HOD Portal Layout & Feature Pages
+const HodLayout = lazy(() => import('@/layouts/HodLayout.jsx'))
+const HodTrainingSchedulePage = lazy(() => import('@/features/hod/pages/HodTrainingSchedulePage.jsx'))
 
 // Section 1: Dashboard Feature Pages
 const Dashboard = lazyWithRetry(() => import('@/features/dashboard/pages/Dashboard.jsx'))
@@ -100,6 +106,9 @@ function AdminProtectedRoute() {
   if (isDojoTrainer()) {
     return <Navigate to="/dojo-trainer" replace />
   }
+  if (isHod()) {
+    return <Navigate to="/hod" replace />
+  }
   if (isSupervisor()) {
     return <Navigate to="/supervisor" replace />
   }
@@ -119,6 +128,9 @@ function EmployeeProtectedRoute() {
   }
   if (isDojoTrainer()) {
     return <Navigate to="/dojo-trainer" replace />
+  }
+  if (isHod()) {
+    return <Navigate to="/hod" replace />
   }
   if (isSupervisor()) {
     return <Navigate to="/supervisor" replace />
@@ -141,6 +153,9 @@ function SupervisorProtectedRoute() {
     if (isDojoTrainer()) {
       return <Navigate to="/dojo-trainer" replace />
     }
+    if (isHod()) {
+      return <Navigate to="/hod" replace />
+    }
     if (isEmployee()) {
       return <Navigate to="/employee" replace />
     }
@@ -157,6 +172,9 @@ function DojoTrainerProtectedRoute() {
   if (!isDojoTrainer()) {
     if (isThreeDayTrainee()) {
       return <Navigate to="/trainee" replace />
+    }
+    if (isHod()) {
+      return <Navigate to="/hod" replace />
     }
     if (isSupervisor()) {
       return <Navigate to="/supervisor" replace />
@@ -175,6 +193,32 @@ function ThreeDayTraineeProtectedRoute() {
     return <Navigate to="/login" replace />
   }
   if (!isThreeDayTrainee()) {
+    if (isDojoTrainer()) {
+      return <Navigate to="/dojo-trainer" replace />
+    }
+    if (isHod()) {
+      return <Navigate to="/hod" replace />
+    }
+    if (isSupervisor()) {
+      return <Navigate to="/supervisor" replace />
+    }
+    if (isEmployee()) {
+      return <Navigate to="/employee" replace />
+    }
+    return <Navigate to="/home" replace />
+  }
+  return <Outlet />
+}
+
+// HOD Route Guard
+function HodProtectedRoute() {
+  if (!isAuthenticated()) {
+    return <Navigate to="/login" replace />
+  }
+  if (!isHod()) {
+    if (isThreeDayTrainee()) {
+      return <Navigate to="/trainee" replace />
+    }
     if (isDojoTrainer()) {
       return <Navigate to="/dojo-trainer" replace />
     }
@@ -198,6 +242,9 @@ function PublicRoute({ children }) {
     if (isDojoTrainer()) {
       return <Navigate to="/dojo-trainer" replace />
     }
+    if (isHod()) {
+      return <Navigate to="/hod" replace />
+    }
     if (isSupervisor()) {
       return <Navigate to="/supervisor" replace />
     }
@@ -219,6 +266,9 @@ function RootRoute() {
   }
   if (isDojoTrainer()) {
     return <Navigate to="/dojo-trainer" replace />
+  }
+  if (isHod()) {
+    return <Navigate to="/hod" replace />
   }
   if (isSupervisor()) {
     return <Navigate to="/supervisor" replace />
@@ -257,6 +307,10 @@ export default function AppRoutes() {
             <Route path="preview/:id" element={<SupervisorPage mode="preview" />} />
             <Route path="assign-operators" element={<SupervisorPage mode="assign" />} />
             <Route path="submitted-papers" element={<SupervisorPage mode="submitted" />} />
+            <Route path="day4-10-training" element={<SupervisorPage mode="day4-10" />} />
+            <Route path="l2-training-management" element={<SupervisorPage mode="l2-management" />} />
+            <Route path="training-schedule" element={<SupervisorPage mode="training-schedule" />} />
+            <Route path="training-feedback" element={<SupervisorPage mode="training-feedback" />} />
             <Route path="*" element={<Navigate to="/supervisor/create" replace />} />
           </Route>
         </Route>
@@ -267,6 +321,8 @@ export default function AppRoutes() {
             <Route index element={<Navigate to="/employee/upcoming-papers" replace />} />
             <Route path="upcoming-papers" element={<UpcomingQuestionPapers />} />
             <Route path="past-papers" element={<PastQuestionPapers />} />
+            <Route path="training-schedule" element={<EmployeeTrainingSchedulePage />} />
+            <Route path="training-feedback" element={<EmployeeTrainingFeedbackPage />} />
             <Route path="*" element={<Navigate to="/employee/upcoming-papers" replace />} />
           </Route>
         </Route>
@@ -290,6 +346,15 @@ export default function AppRoutes() {
             <Route index element={<TraineeDashboard activeView="exam" />} />
             <Route path="results" element={<TraineeDashboard activeView="results" />} />
             <Route path="*" element={<Navigate to="/trainee" replace />} />
+          </Route>
+        </Route>
+
+        {/* HOD Portal Protected Routes */}
+        <Route element={<HodProtectedRoute />}>
+          <Route path="/hod" element={<HodLayout />}>
+            <Route index element={<Navigate to="/hod/training-schedule" replace />} />
+            <Route path="training-schedule" element={<HodTrainingSchedulePage />} />
+            <Route path="*" element={<Navigate to="/hod/training-schedule" replace />} />
           </Route>
         </Route>
 

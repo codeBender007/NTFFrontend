@@ -5,6 +5,7 @@ import PrintOutlinedIcon from "@mui/icons-material/PrintOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
 import logo from "../../../assets/images/NTF_logo_black.png";
+import { resolvePaperAllottedMinutes } from "../../dojoTrainer/utils/dojoDayPapersStorage.js";
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz";
 
@@ -27,7 +28,7 @@ const QuestionPaperPreview = ({ level = "L0", paper = null, onBack, onEdit }) =>
 
   const testTitle = paperMeta.headerTitle || paper?.title || "SKILL EVALUATION TEST PAPER";
   const subTitle = paperMeta.subTitle || "New Manpower for DOJO Hiring";
-  const duration = paperMeta.duration || 60;
+  const duration = resolvePaperAllottedMinutes(paper);
   const passPercentage = Number(paperMeta.passPercentage) || 80;
   const documentCode = paperMeta.documentCode || "F18(AMD-02)";
   const revision = paperMeta.revision || "Rev. 00";

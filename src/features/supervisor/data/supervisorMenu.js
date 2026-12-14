@@ -1,4 +1,4 @@
-import { FilePlus, FileText, Send, ClipboardCheck } from "lucide-react";
+import { FilePlus, FileText, Send, ClipboardCheck, CalendarClock, Award, CalendarCheck, MessageSquareText } from "lucide-react";
 
 export const supervisorMenus = [
   {
@@ -32,6 +32,38 @@ export const supervisorMenus = [
     icon: ClipboardCheck,
     path: "/supervisor/submitted-papers",
     nestedPaths: ["/supervisor/submitted-papers"],
+  },
+  {
+    id: "Day 4-10 Training",
+    name: "Day 4–10 Training",
+    label: "Day 4–10 Training",
+    icon: CalendarClock,
+    path: "/supervisor/day4-10-training",
+    nestedPaths: ["/supervisor/day4-10-training"],
+  },
+  {
+    id: "L2 Training Management",
+    name: "L2 Training Management",
+    label: "L2 Training Management",
+    icon: Award,
+    path: "/supervisor/l2-training-management",
+    nestedPaths: ["/supervisor/l2-training-management"],
+  },
+  {
+    id: "Training Schedule Sheet",
+    name: "Training Schedule Sheet",
+    label: "Training Schedule Sheet",
+    icon: CalendarCheck,
+    path: "/supervisor/training-schedule",
+    nestedPaths: ["/supervisor/training-schedule"],
+  },
+  {
+    id: "Training Feedback Sheet",
+    name: "Training Feedback Sheet",
+    label: "Training Feedback Sheet",
+    icon: MessageSquareText,
+    path: "/supervisor/training-feedback",
+    nestedPaths: ["/supervisor/training-feedback"],
   },
 ];
 
